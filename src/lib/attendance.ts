@@ -36,12 +36,15 @@ export interface PersonRef {
 
 export interface Site {
   id: string;
-  team_id: string;
-  team_name: string;
+  /** null: a company office, for every team (administrators change it). */
+  team_id: string | null;
+  team_name: string | null;
+  is_global: boolean;
   name: string;
   address: string | null;
-  latitude: number;
-  longitude: number;
+  /** null until the pin is set; a workplace without one stays off. */
+  latitude: number | null;
+  longitude: number | null;
   radius_m: number;
   office: Office;
   office_label: string;
@@ -49,14 +52,14 @@ export interface Site {
   office_ips: string | null;
   is_active: boolean;
   staff_count: number;
-  map_url: string;
+  map_url: string | null;
 }
 
 export interface SiteInput {
   name: string;
   address: string | null;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   radius_m: number;
   office: Office;
   outside_rule: OutsideRule;

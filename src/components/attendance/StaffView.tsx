@@ -429,12 +429,21 @@ function ScheduleDrawer({
           </Labeled>
           <Labeled label="Workplace" required hint={site ? `${site.office_label} clock and holidays` : undefined}>
             <SelectBox value={form.site_id} onChange={(e) => set("site_id", e.target.value)}>
-              {sites.map((s) => (
-                <option key={s.id} value={s.id} disabled={!s.is_active && s.id !== form.site_id}>
-                  {s.name}
-                  {!s.is_active ? " (off)" : ""}
-                </option>
-              ))}
+              {[
+                { label: "Company offices", list: sites.filter((s) => s.is_global) },
+                { label: "This team's", list: sites.filter((s) => !s.is_global) },
+              ]
+                .filter((g) => g.list.length)
+                .map((g) => (
+                  <optgroup key={g.label} label={g.label}>
+                    {g.list.map((s) => (
+                      <option key={s.id} value={s.id} disabled={!s.is_active && s.id !== form.site_id}>
+                        {s.name}
+                        {!s.is_active ? (s.latitude === null ? " (location not set)" : " (off)") : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
             </SelectBox>
           </Labeled>
         </div>

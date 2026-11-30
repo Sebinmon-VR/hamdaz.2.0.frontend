@@ -103,7 +103,9 @@ export default function AttendancePage() {
             {tab === "staff" && teamId && (
               <StaffView teamId={teamId} onWorkplaces={() => setTab("sites")} />
             )}
-            {tab === "sites" && teamId && <SitesView teamId={teamId} />}
+            {tab === "sites" && teamId && (
+              <SitesView teamId={teamId} teamName={list.find((t) => t.id === teamId)?.name} />
+            )}
           </>
         )}
       </Surface>

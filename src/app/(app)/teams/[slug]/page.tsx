@@ -165,7 +165,7 @@ function Team({ slug }: { slug: string }) {
             ) : (
               <MembersTable members={data.members} me={session.user.id} />
             ))}
-          {tab === "sites" && <SitesView teamId={data.id} />}
+          {tab === "sites" && <SitesView teamId={data.id} teamName={data.name} />}
           {tab === "today" && <TodayView teamId={data.id} />}
           {tab === "report" && <ReportView teamId={data.id} />}
           {tab === "about" && (
