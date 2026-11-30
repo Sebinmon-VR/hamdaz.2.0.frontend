@@ -21,6 +21,8 @@ const nextConfig: NextConfig = {
       { source: "/payroll/gratuity", destination: "/payroll?tab=employees", permanent: false },
       { source: "/payroll/settings", destination: "/payroll?tab=settings", permanent: false },
       { source: "/payroll/access", destination: "/payroll?tab=settings", permanent: false },
+      // A team's attendance is on the team page now (People, Workplaces, Today, Report).
+      { source: "/teams/:slug/attendance", destination: "/teams/:slug", permanent: false },
     ];
   },
 };

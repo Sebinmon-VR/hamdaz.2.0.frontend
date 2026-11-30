@@ -11,6 +11,7 @@ import {
   DAY_PRESETS,
   WEEKDAYS,
   isOvernight,
+  roleText,
   type Member,
   type PersonRef,
   type Schedule,
@@ -143,10 +144,11 @@ export function StaffView({ teamId, onWorkplaces }: { teamId: string; onWorkplac
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-[13px]">
+          <table className="w-full min-w-[980px] text-[13px]">
             <thead>
               <tr>
                 <th className={TH}>Person</th>
+                <th className={TH}>Role</th>
                 <th className={TH}>Workplace</th>
                 <th className={TH}>Days</th>
                 <th className={TH}>Hours</th>
@@ -202,16 +204,17 @@ function PersonLine({ line, canSet, onOpen }: { line: Line; canSet: boolean; onO
         ) : (
           person.email
         )}
-        {member?.role_keys.includes("team_manager") && <span className="ml-1.5 text-ink-4">· manager</span>}
         {!member && <span className="ml-1.5 text-warn">· no longer in the team</span>}
       </span>
     </td>
   );
+  const role = <td className={clsx(TD, "text-ink-2")}>{member ? roleText(member.role_keys) : "—"}</td>;
 
   if (!s) {
     return (
       <tr className={clsx(signInOff && "opacity-60")}>
         {who}
+        {role}
         <td className={clsx(TD, "text-ink-4")} colSpan={6}>
           Not on the schedule
         </td>
@@ -226,6 +229,7 @@ function PersonLine({ line, canSet, onOpen }: { line: Line; canSet: boolean; onO
   return (
     <tr onClick={onOpen} className={clsx("cursor-pointer hover:bg-panel-2/50", !s.is_active && "opacity-60")}>
       {who}
+      {role}
       <td className={clsx(TD, "text-ink-2")}>{s.site_name}</td>
       <td className={clsx(TD, "text-ink-2")}>{s.days_label}</td>
       <td className={clsx(TD, "tnum whitespace-nowrap text-ink-2")}>{s.times_label}</td>

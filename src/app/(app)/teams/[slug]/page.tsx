@@ -1,361 +1,383 @@
 "use client";
 
-import { use, useState } from "react";
+import { Suspense, use, useState } from "react";
+import clsx from "clsx";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import useSWR from "swr";
 import {
   Archive,
   ArchiveRestore,
-  Crown,
+  ExternalLink,
   FolderKanban,
   GaugeCircle,
   KeyRound,
   ListChecks,
-  MapPinCheck,
   NotebookPen,
   Pencil,
   Trash2,
   UserPlus,
-  Users,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { date, humanise } from "@/lib/format";
+import { CHECK_IN_URL, roleText } from "@/lib/attendance";
+import { date } from "@/lib/format";
 import { useAction } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
-import type { TeamAccessOut, TeamDetailOut } from "@/lib/types";
-import {
-  Avatar,
-  Badge,
-  Panel,
-  Meta,
-  PageHead,
-  PanelHead,
-} from "@/components/ui/primitives";
-import { Button, Field, Input, LinkButton, Textarea } from "@/components/ui/controls";
-import { Empty, ErrorState, InlineNotice, Modal, RowsSkeleton } from "@/components/ui/feedback";
-import { TeamWidgets } from "@/components/widgets/TeamWidgets";
-import { PersonHover } from "@/components/people/PersonHover";
+import type { MemberOut, TeamAccessOut, TeamDetailOut } from "@/lib/types";
+import { Avatar, Badge, PageHead } from "@/components/ui/primitives";
+import { Button, Field, Input, Textarea } from "@/components/ui/controls";
+import { ErrorState, InlineNotice, Modal, PanelSkeleton } from "@/components/ui/feedback";
+import { Btn, BtnLink, Note, Surface, TD, TH, Toolbar, UnderlineTabs } from "@/components/payroll/ui";
+import { StaffView } from "@/components/attendance/StaffView";
+import { SitesView } from "@/components/attendance/SitesView";
+import { TodayView } from "@/components/attendance/TodayView";
+import { ReportView } from "@/components/attendance/ReportView";
 
+type Tab = "people" | "sites" | "today" | "report" | "about";
+
+/**
+ * A team: one flat surface with tabs, the way the payroll page is laid out.
+ *
+ * **People** is the team as a table. For the team's manager (the team_manager
+ * role) or an administrator it is also where each person's attendance is set:
+ * their workplace, days and hours, with Set schedule for anyone missing one.
+ * Workplaces, Today and Report are attendance's other three views, for the
+ * same people. Everybody else sees the members and About.
+ *
+ * The tab lives in the query string (`?tab=`), so a link can open one.
+ */
 export default function TeamPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params);
+  return (
+    // useSearchParams needs a Suspense boundary above it.
+    <Suspense fallback={<PanelSkeleton lines={8} />}>
+      <Team slug={slug} />
+    </Suspense>
+  );
+}
+
+function Team({ slug }: { slug: string }) {
   const session = useSession();
   const router = useRouter();
-
+  const params = useSearchParams();
   const team = useSWR<TeamDetailOut>(`/teams/${slug}`);
   // Everyone who can see the team can see what it was granted; changing it is
   // super-admin only and lives on the access screen.
   const access = useSWR<TeamAccessOut>(`/teams/${slug}/access`);
 
-  const [editing, setEditing] = useState(false);
-  const archive = useAction(async (restore: boolean) =>
-    api.post(`/teams/${slug}/${restore ? "restore" : "archive"}`),
-  );
-  const remove = useAction(async () => api.del(`/teams/${slug}`));
-
   if (team.error) return <ErrorState error={team.error} onRetry={() => team.mutate()} />;
-  if (!team.data) return <RowsSkeleton rows={6} />;
+  if (!team.data) return <PanelSkeleton lines={8} />;
 
   const data = team.data;
-  const archived = Boolean(data.archived_at);
-  const leads = data.members.filter((m) => m.role_keys.includes("team_lead"));
   const isAdmin = session.roles.is_admin;
-
-  // Two different questions, and the link needs both answered yes.
-  //
-  // *May* they open it: an administrator, or this team's own lead or manager —
-  // mirroring what /proposals/team-tasks enforces. Gating on
-  // `can("proposals", "team_tasks")` asked whether the *viewer's* team holds
-  // the module, which is neither necessary nor sufficient: it hid the link
-  // from the lead it was built for and offered it to members who get a 403.
   const heldHere = session.teams.find((t) => t.team.slug === slug)?.role_keys ?? [];
-  const oversees =
-    isAdmin || heldHere.includes("team_lead") || heldHere.includes("team_manager");
-
-  // *Should* they see it: does this team do proposals at all. HR holds leave,
-  // teams, assignment, dashboard and directory — not proposals — so the link
-  // opened a screen reading "0 live, 0 due" about work the team was never
-  // given. A team page should offer that team's own work, and an empty module
-  // it does not hold is not that.
-  const holds = (key: string) =>
-    Boolean(access.data?.modules.some((m) => m.module_key === key));
-  const doesProposals = holds("proposals");
-  // Same two questions as proposals: does this team hold the module, and does
-  // the viewer run it. Without oversight the team listing narrows to their own
-  // reports, which is a real page but not one worth a link from here — they
-  // reach those from Reports.
-  const doesReports = holds("reports");
-  // Projects differs from the two above: it is offered to anybody on the team
-  // rather than only to whoever runs it. The listing narrows itself to the
-  // projects the viewer is on, so an ordinary member reaches a real page —
-  // their own work on this team — rather than an empty one.
-  const doesProjects = holds("projects");
+  // Attendance is not a module grant: the API lets the team's manager (not a
+  // lead) or an administrator set it up, for any team.
+  const manages = isAdmin || heldHere.includes("team_manager");
+  // Proposals and Reports: an administrator or this team's own lead or
+  // manager, and only when the team holds the module at all.
+  const oversees = isAdmin || heldHere.includes("team_lead") || heldHere.includes("team_manager");
+  const holds = (key: string) => Boolean(access.data?.modules.some((m) => m.module_key === key));
   const showDashboard = session.can("dashboard", "team") && holds("dashboard");
-  // Attendance is not a module grant: the API lets the team's manager (the
-  // team_manager role, not a lead) or an administrator set it up, for any team.
-  const managesAttendance = isAdmin || heldHere.includes("team_manager");
+
+  const tabs: { value: Tab; label: string; count?: number }[] = [
+    { value: "people", label: "People", count: data.members.length },
+    ...(manages
+      ? ([
+          { value: "sites", label: "Workplaces" },
+          { value: "today", label: "Today" },
+          { value: "report", label: "Report" },
+        ] as const)
+      : []),
+    { value: "about", label: "About" },
+  ];
+  const asked = params.get("tab") as Tab | null;
+  const tab: Tab = tabs.some((t) => t.value === asked) ? (asked as Tab) : "people";
+  const go = (next: Tab) =>
+    router.replace(next === "people" ? `/teams/${slug}` : `/teams/${slug}?tab=${next}`, { scroll: false });
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PageHead
         eyebrow={<Link href="/teams">Teams</Link>}
         title={data.name}
         lead={data.description ?? undefined}
         actions={
           <>
-            {/* Same two questions as Proposals: the viewer's own dashboard
-                access says nothing about whether *this* team was given one.
-                The cards themselves are on this page now, so this is the way
-                to the full-width view and the widget chooser rather than the
-                only way to see any numbers at all. */}
             {showDashboard && (
-              <LinkButton href={`/teams/${slug}/dashboard`} icon={GaugeCircle}>
-                Full dashboard
-              </LinkButton>
+              <BtnLink href={`/teams/${slug}/dashboard`} icon={GaugeCircle}>
+                Dashboard
+              </BtnLink>
             )}
-            {oversees && doesProposals && (
-              <LinkButton href={`/teams/${slug}/proposals`} icon={ListChecks}>
+            {oversees && holds("proposals") && (
+              <BtnLink href={`/teams/${slug}/proposals`} icon={ListChecks}>
                 Proposals
-              </LinkButton>
+              </BtnLink>
             )}
-            {doesProjects && (
-              <LinkButton href={`/teams/${slug}/projects`} icon={FolderKanban}>
+            {holds("projects") && (
+              <BtnLink href={`/teams/${slug}/projects`} icon={FolderKanban}>
                 Projects
-              </LinkButton>
+              </BtnLink>
             )}
-            {oversees && doesReports && (
-              <LinkButton href={`/teams/${slug}/reports`} icon={NotebookPen}>
+            {oversees && holds("reports") && (
+              <BtnLink href={`/teams/${slug}/reports`} icon={NotebookPen}>
                 Reports
-              </LinkButton>
-            )}
-            {managesAttendance && (
-              <LinkButton href={`/teams/${slug}/attendance`} icon={MapPinCheck}>
-                Attendance
-              </LinkButton>
+              </BtnLink>
             )}
             {isAdmin && (
-              <LinkButton href={`/teams/${slug}/members`} variant="accent" icon={UserPlus}>
-                Members
-              </LinkButton>
+              <BtnLink href={`/teams/${slug}/members`} variant="accent" icon={UserPlus}>
+                Add or remove people
+              </BtnLink>
             )}
           </>
         }
       />
 
-      {archived && (
-        <InlineNotice tone="warn">
-          This team was archived on {date(data.archived_at)}. Its module grants no longer
-          reach its members.
-        </InlineNotice>
+      {data.archived_at && (
+        <Note tone="warn">
+          This team was archived on {date(data.archived_at)}. Its module grants no longer reach its members.
+        </Note>
       )}
 
-      {showDashboard && (
-        <Panel className="p-4">
-          <PanelHead
-            title="At a glance"
-            hint="This team's dashboard cards"
-            action={
-              <LinkButton href={`/teams/${slug}/dashboard`} size="sm" icon={GaugeCircle}>
-                Open full
-              </LinkButton>
-            }
-          />
-          <div className="mt-4">
-            <TeamWidgets slug={slug} compact />
-          </div>
-        </Panel>
-      )}
-
-      <div className="grid gap-3 lg:grid-cols-3">
-        <Panel className="p-4 lg:col-span-2">
-          <PanelHead
-            title="Members"
-            count={data.members.length}
-            action={
-              isAdmin && (
-                <LinkButton href={`/teams/${slug}/members`} size="sm" icon={Pencil}>
-                  Manage
-                </LinkButton>
-              )
-            }
-          />
-          {data.members.length === 0 ? (
-            <Empty
-              icon={Users}
-              title="Nobody is in this team"
-              body="Members are added from the organisation directory."
-              className="mt-5"
-              action={
-                isAdmin && (
-                  <LinkButton href={`/teams/${slug}/members`} variant="accent" icon={UserPlus}>
-                    Add members
-                  </LinkButton>
-                )
-              }
-            />
-          ) : (
-            <ul className="mt-2 divide-y divide-line">
-              {data.members.map((member) => (
-                <li key={member.user_id} className="flex items-center gap-2.5 py-2">
-                  <PersonHover
-                    userId={member.user_id}
-                    name={member.display_name}
-                    email={member.email}
-                  >
-                    <Avatar name={member.display_name} seed={member.user_id} />
-                  </PersonHover>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[14px] font-medium">
-                      {member.display_name}
-                      {member.user_id === session.user.id && (
-                        <span className="ml-2 text-[11.5px] font-normal text-ink-4">you</span>
-                      )}
-                    </p>
-                    <p className="truncate text-[12px] text-ink-4">{member.email}</p>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
-                    {!member.is_active && <Badge tone="warn">Inactive</Badge>}
-                    {member.role_keys.map((key) => (
-                      <Badge
-                        key={key}
-                        tone={key === "team_lead" ? "highlight" : "neutral"}
-                        icon={key === "team_lead" ? Crown : undefined}
-                      >
-                        {humanise(key)}
-                      </Badge>
-                    ))}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
-
-        <div className="space-y-4">
-          <Panel className="p-4">
-            <PanelHead
-              title="About"
-              action={
-                isAdmin && (
-                  <Button size="sm" icon={Pencil} onClick={() => setEditing(true)}>
-                    Edit
-                  </Button>
-                )
-              }
-            />
-            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
-              <Meta label="Slug">/{data.slug}</Meta>
-              <Meta label="Created">{date(data.created_at)}</Meta>
-              <Meta label="Members">{data.members.length}</Meta>
-              <Meta label="Leads">
-                {leads.length ? leads.map((l) => l.display_name).join(", ") : "None"}
-              </Meta>
-            </dl>
-          </Panel>
-
-          <Panel className="p-4">
-            <PanelHead
-              title="Module access"
-              count={access.data?.modules.length ?? 0}
-              action={
-                session.roles.is_super_admin && (
-                  <LinkButton href="/admin/access" size="sm" icon={KeyRound}>
-                    Change
-                  </LinkButton>
-                )
-              }
-            />
-            {access.error ? (
-              <p className="mt-4 text-[13px] text-ink-3">
-                You cannot see this team&apos;s grants.
-              </p>
-            ) : !access.data ? (
-              <RowsSkeleton rows={3} />
-            ) : access.data.modules.length === 0 ? (
-              <p className="mt-4 text-[13px] text-ink-3">
-                Nothing granted yet, so its members reach nothing through this team.
-              </p>
+      <Surface>
+        <UnderlineTabs
+          value={tab}
+          onChange={go}
+          options={tabs}
+          right={
+            manages && tab !== "about" ? (
+              <a
+                href={CHECK_IN_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[12px] text-ink-3 hover:text-ink"
+              >
+                <ExternalLink className="size-3.5" />
+                Check-in page
+              </a>
+            ) : undefined
+          }
+        />
+        <div key={tab}>
+          {tab === "people" &&
+            (manages ? (
+              <StaffView teamId={data.id} onWorkplaces={() => go("sites")} />
             ) : (
-              <ul className="mt-3 space-y-1.5">
-                {access.data.modules.map((grant) => (
-                  <li key={grant.module_key} className="rounded-xl bg-inset px-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[13.5px] font-medium">{grant.name}</span>
-                      {grant.all_pages ? (
-                        <Badge tone="accent" className="ml-auto">
-                          All pages
-                        </Badge>
-                      ) : (
-                        <Badge className="ml-auto">{grant.pages.length} pages</Badge>
-                      )}
-                    </div>
-                    {!grant.all_pages && grant.pages.length > 0 && (
-                      <p className="mt-1.5 text-[11.5px] text-ink-4">
-                        {grant.pages.map((p) => p.name).join(" · ")}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Panel>
-
-          {isAdmin && (
-            <Panel className="p-4">
-              <PanelHead title="Danger zone" />
-              <p className="mt-3 text-[13px] leading-relaxed text-ink-3">
-                Archiving keeps the team and its history but stops its grants reaching
-                anyone. Deleting is permanent and only possible once it is empty.
-              </p>
-              {(archive.error || remove.error) && (
-                <InlineNotice tone="danger" className="mt-4">
-                  {archive.error ?? remove.error}
-                </InlineNotice>
-              )}
-              <div className="mt-4 flex flex-wrap gap-2">
-                <Button
-                  icon={archived ? ArchiveRestore : Archive}
-                  loading={archive.pending}
-                  onClick={async () => {
-                    if (await archive.run(archived)) team.mutate();
-                  }}
-                >
-                  {archived ? "Restore team" : "Archive team"}
-                </Button>
-                <Button
-                  variant="danger"
-                  icon={Trash2}
-                  loading={remove.pending}
-                  disabled={data.members.length > 0}
-                  title={
-                    data.members.length > 0
-                      ? "Remove every member before deleting."
-                      : undefined
-                  }
-                  onClick={async () => {
-                    if ((await remove.run()) !== undefined) router.push("/teams");
-                  }}
-                >
-                  Delete
-                </Button>
-              </div>
-            </Panel>
+              <MembersTable members={data.members} me={session.user.id} />
+            ))}
+          {tab === "sites" && <SitesView teamId={data.id} />}
+          {tab === "today" && <TodayView teamId={data.id} />}
+          {tab === "report" && <ReportView teamId={data.id} />}
+          {tab === "about" && (
+            <About
+              team={data}
+              access={access.data}
+              accessError={Boolean(access.error)}
+              isAdmin={isAdmin}
+              isSuperAdmin={session.roles.is_super_admin}
+              onChanged={(next) => {
+                if (next && next !== slug) router.replace(`/teams/${next}?tab=about`);
+                else void team.mutate();
+              }}
+              onDeleted={() => router.push("/teams")}
+            />
           )}
         </div>
-      </div>
+      </Surface>
+    </div>
+  );
+}
+
+/** The team for someone who doesn't run it: who is in it, and as what. */
+function MembersTable({ members, me }: { members: MemberOut[]; me: string }) {
+  if (!members.length) {
+    return <p className="px-4 py-12 text-center text-[13px] text-ink-3">Nobody is in this team.</p>;
+  }
+  const sorted = [...members].sort((a, b) => a.display_name.localeCompare(b.display_name));
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[640px] text-[13px]">
+        <thead>
+          <tr>
+            <th className={TH}>Person</th>
+            <th className={TH}>Role</th>
+            <th className={TH}>Joined</th>
+            <th className={clsx(TH, "text-right")}>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((m) => (
+            <tr key={m.user_id}>
+              <td className={TD}>
+                <div className="flex items-center gap-2.5">
+                  <Avatar name={m.display_name} seed={m.user_id} size="xs" />
+                  <div className="min-w-0">
+                    <span className="block font-medium text-ink">
+                      {m.display_name}
+                      {m.user_id === me && <span className="ml-1.5 text-[11.5px] font-normal text-ink-4">you</span>}
+                    </span>
+                    <span className="block text-[11.5px] text-ink-4">{m.email}</span>
+                  </div>
+                </div>
+              </td>
+              <td className={clsx(TD, "text-ink-2")}>{roleText(m.role_keys)}</td>
+              <td className={clsx(TD, "text-ink-3")}>{date(m.joined_at)}</td>
+              <td className={clsx(TD, "text-right")}>
+                {m.is_active ? <Badge tone="positive">Active</Badge> : <Badge tone="warn">Sign-in off</Badge>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The team's details, what it was granted, and (for administrators) its upkeep. */
+function About({
+  team,
+  access,
+  accessError,
+  isAdmin,
+  isSuperAdmin,
+  onChanged,
+  onDeleted,
+}: {
+  team: TeamDetailOut;
+  access: TeamAccessOut | undefined;
+  accessError: boolean;
+  isAdmin: boolean;
+  isSuperAdmin: boolean;
+  onChanged: (slug?: string) => void;
+  onDeleted: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const archive = useAction(async (restore: boolean) =>
+    api.post(`/teams/${team.slug}/${restore ? "restore" : "archive"}`),
+  );
+  const remove = useAction(async () => api.del(`/teams/${team.slug}`));
+  const archived = Boolean(team.archived_at);
+  const named = (key: string) =>
+    team.members.filter((m) => m.role_keys.includes(key)).map((m) => m.display_name).join(", ") || "None";
+
+  const rows: [string, string][] = [
+    ["Name", team.name],
+    ["Address", `/teams/${team.slug}`],
+    ["Description", team.description || "—"],
+    ["Managers", named("team_manager")],
+    ["Leads", named("team_lead")],
+    ["Members", String(team.members.length)],
+    ["Created", date(team.created_at)],
+  ];
+
+  return (
+    <>
+      <Toolbar>
+        <span className="text-[12px] font-semibold uppercase tracking-wide text-ink-4">Details</span>
+        {isAdmin && (
+          <div className="ml-auto">
+            <Btn icon={Pencil} onClick={() => setEditing(true)}>
+              Edit
+            </Btn>
+          </div>
+        )}
+      </Toolbar>
+      <dl className="divide-y divide-line text-[13px]">
+        {rows.map(([label, value]) => (
+          <div key={label} className="grid grid-cols-[160px_1fr] gap-3 px-4 py-2">
+            <dt className="text-ink-4">{label}</dt>
+            <dd className="min-w-0 text-ink-2">{value}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <Toolbar className="border-t">
+        <span className="text-[12px] font-semibold uppercase tracking-wide text-ink-4">
+          Module access{access ? ` · ${access.modules.length}` : ""}
+        </span>
+        {isSuperAdmin && (
+          <div className="ml-auto">
+            <BtnLink href="/admin/access" icon={KeyRound}>
+              Change
+            </BtnLink>
+          </div>
+        )}
+      </Toolbar>
+      {accessError ? (
+        <p className="px-4 py-3 text-[13px] text-ink-3">You can&rsquo;t see this team&rsquo;s grants.</p>
+      ) : !access ? (
+        <PanelSkeleton lines={3} className="p-4" />
+      ) : access.modules.length === 0 ? (
+        <p className="px-4 py-3 text-[13px] text-ink-3">
+          Nothing granted yet, so its members reach nothing through this team.
+        </p>
+      ) : (
+        <table className="w-full text-[13px]">
+          <tbody>
+            {access.modules.map((grant) => (
+              <tr key={grant.module_key}>
+                <td className={clsx(TD, "w-[200px] font-medium text-ink")}>{grant.name}</td>
+                <td className={clsx(TD, "text-ink-3")}>
+                  {grant.all_pages ? "All pages" : grant.pages.map((p) => p.name).join(" · ") || "No pages"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {isAdmin && (
+        <>
+          <Toolbar className="border-t">
+            <span className="text-[12px] font-semibold uppercase tracking-wide text-ink-4">Archive or delete</span>
+          </Toolbar>
+          <div className="px-4 py-3">
+            <p className="text-[13px] text-ink-3">
+              Archiving keeps the team and its history but stops its grants reaching anyone. Deleting is
+              permanent and only possible once it has no members.
+            </p>
+            {(archive.error || remove.error) && (
+              <InlineNotice tone="danger" className="mt-3">
+                {archive.error ?? remove.error}
+              </InlineNotice>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Btn
+                icon={archived ? ArchiveRestore : Archive}
+                loading={archive.pending}
+                onClick={async () => {
+                  if (await archive.run(archived)) onChanged();
+                }}
+              >
+                {archived ? "Restore team" : "Archive team"}
+              </Btn>
+              <Btn
+                variant="danger"
+                icon={Trash2}
+                loading={remove.pending}
+                disabled={team.members.length > 0}
+                title={team.members.length > 0 ? "Remove every member before deleting." : undefined}
+                onClick={async () => {
+                  if ((await remove.run()) !== undefined) onDeleted();
+                }}
+              >
+                Delete
+              </Btn>
+            </div>
+          </div>
+        </>
+      )}
 
       <EditTeam
-        team={data}
+        team={team}
         open={editing}
         onClose={() => setEditing(false)}
         onSaved={(next) => {
           setEditing(false);
-          // The slug can change, and the URL is built from it.
-          if (next !== slug) router.replace(`/teams/${next}`);
-          else team.mutate();
+          onChanged(next);
         }}
       />
-    </div>
+    </>
   );
 }
 
@@ -413,10 +435,7 @@ function EditTeam({
           <Input value={slug} onChange={(e) => setSlug(e.target.value)} />
         </Field>
         <Field label="Description">
-          <Textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-          />
+          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
       </div>
     </Modal>

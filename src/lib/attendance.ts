@@ -180,6 +180,21 @@ export const STATUS_TONE: Record<DayStatus, Tone> = {
   excused: "neutral",
 };
 
+/** What a team role reads as in a table. */
+export const ROLE_LABEL: Record<string, string> = {
+  team_manager: "Manager",
+  team_lead: "Lead",
+  approver: "Approver",
+  member: "Member",
+};
+
+/** "Manager, Lead" — and "Member" only when it is all they are. */
+export function roleText(keys: string[]): string {
+  const named = keys.filter((k) => k !== "member");
+  const shown = named.length ? named : keys;
+  return shown.map((k) => ROLE_LABEL[k] ?? k.replace(/_/g, " ")).join(", ") || "—";
+}
+
 /** An end at or before the start is the next morning's, as the API reads it. */
 export function isOvernight(startsAt: string, endsAt: string): boolean {
   return endsAt < startsAt;
