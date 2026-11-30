@@ -6,7 +6,7 @@ import { ArrowRight, Check, Loader2, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { type Agent } from "@/lib/agents";
 import { motion } from "@/lib/companion";
-import { buildNav } from "@/lib/nav";
+import { buildNav, navItems } from "@/lib/nav";
 import { pageName, pressable, pressables } from "@/lib/screen";
 import { useSession } from "@/lib/session";
 import { AgentAvatar } from "@/components/agents/AgentAvatar";
@@ -53,12 +53,7 @@ export function CompanionGuide({ agent }: { agent: Agent }) {
 
   // Every page the person can open, by name — the walk-through's map.
   const pages = useMemo(() => {
-    const nav = buildNav(session);
-    const all = [...nav.primary, ...nav.more.flatMap((g) => g.items)];
-    const seen = new Set<string>();
-    return all
-      .filter((i) => (seen.has(i.href) ? false : (seen.add(i.href), true)))
-      .map((i) => ({ path: i.href, label: i.label }));
+    return navItems(buildNav(session)).map((i) => ({ path: i.href, label: i.label }));
   }, [session]);
 
   const stop = useCallback(() => {

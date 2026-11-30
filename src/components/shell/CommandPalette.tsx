@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { signOutAndReturnToLogin, withQuery } from "@/lib/api";
 import { useDebounced } from "@/lib/hooks";
-import { buildNav } from "@/lib/nav";
+import { buildNav, navItems } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 import type { OrgUserPage, QuoteListOut, TeamOut } from "@/lib/types";
 import { Avatar } from "@/components/ui/primitives";
@@ -91,7 +91,7 @@ export function CommandPalette() {
   const results = useMemo(() => {
     const out: Result[] = [];
 
-    const destinations = [...nav.primary, ...nav.more.flatMap((g) => g.items)];
+    const destinations = navItems(nav);
     for (const item of destinations) {
       if (!needle || item.label.toLowerCase().includes(needle)) {
         out.push({

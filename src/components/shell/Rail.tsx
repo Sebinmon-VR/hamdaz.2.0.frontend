@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
+  ChevronDown,
   ChevronsUpDown,
   LogOut,
   PanelLeftClose,
@@ -12,7 +13,7 @@ import {
   Settings,
 } from "lucide-react";
 import { signOutAndReturnToLogin } from "@/lib/api";
-import { buildNav, isActive, type NavGroup } from "@/lib/nav";
+import { activeItem, buildNav, type NavItem, type NavSection } from "@/lib/nav";
 import { useSession } from "@/lib/session";
 import { useUnread } from "@/lib/notifications";
 import { Avatar } from "@/components/ui/primitives";
@@ -55,9 +56,37 @@ export function Rail() {
     });
   }
 
-  // The primary destinations are simply the first group; the split that used to
-  // exist between "on the bar" and "in the menu" no longer buys anything.
-  const groups: NavGroup[] = [{ label: "Work", items: nav.primary }, ...nav.more];
+  // Sections, not fifty rows: each heading opens to its pages. The one holding
+  // the current page opens by itself; the rest stay as the person left them.
+  const sections = nav.sections.filter((s) => !s.hidden);
+  const current = activeItem(pathname, sections.flatMap((s) => s.items));
+  const currentKey = sections.find((s) => current && s.items.includes(current))?.key;
+  const [open, setOpen] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const kept = JSON.parse(localStorage.getItem("hamdaz-rail-open") ?? "[]");
+      if (Array.isArray(kept)) setOpen(kept.filter((k) => typeof k === "string"));
+    } catch {
+      /* nothing kept, or unreadable: all closed */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (currentKey) setOpen((was) => (was.includes(currentKey) ? was : [...was, currentKey]));
+  }, [currentKey]);
+
+  function toggle(key: string) {
+    setOpen((was) => {
+      const next = was.includes(key) ? was.filter((k) => k !== key) : [...was, key];
+      try {
+        localStorage.setItem("hamdaz-rail-open", JSON.stringify(next));
+      } catch {
+        /* private window: just not remembered */
+      }
+      return next;
+    });
+  }
 
   return (
     // The placeholder reserves the collapsed width so the expanded rail can
@@ -105,21 +134,20 @@ export function Rail() {
           aria-label="Sections"
           className="no-bar flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-[11px] pb-2"
         >
-          {groups.map((group, index) => (
-            <div key={group.label} className="contents">
-              {index > 0 && (
-                <>
-                  <span className="mx-2 my-2 h-px shrink-0 bg-line group-hover/rail:hidden group-focus-within/rail:hidden group-data-[pinned]/rail:hidden" />
-                  <span className="micro hidden shrink-0 px-2.5 pb-1.5 pt-4 text-ink-4 group-hover/rail:block group-focus-within/rail:block group-data-[pinned]/rail:block">
-                    {group.label}
-                  </span>
-                </>
-              )}
-              {group.items.map((item) => (
-                <RailLink key={item.href} item={item} on={isActive(pathname, item)} />
-              ))}
-            </div>
-          ))}
+          {sections.map((section) =>
+            section.items.length === 1 ? (
+              <RailLink key={section.key} item={section.items[0]} on={current === section.items[0]} />
+            ) : (
+              <RailSection
+                key={section.key}
+                section={section}
+                open={open.includes(section.key)}
+                holdsCurrent={section.key === currentKey}
+                current={current}
+                onToggle={() => toggle(section.key)}
+              />
+            ),
+          )}
         </nav>
 
         <div className="shrink-0 px-[11px] pb-3 pt-1">
@@ -143,13 +171,7 @@ export function Rail() {
  * in with the rail rather than being mounted on hover — that keeps the row a
  * stable size and lets a screen reader read the name whatever the width.
  */
-function RailLink({
-  item,
-  on,
-}: {
-  item: ReturnType<typeof buildNav>["primary"][number];
-  on: boolean;
-}) {
+function RailLink({ item, on }: { item: NavItem; on: boolean }) {
   const Icon = item.icon;
   return (
     <Link
@@ -171,21 +193,96 @@ function RailLink({
       >
         {item.label}
       </span>
-      {item.badge === "unread" ? (
-        <UnreadCount on={on} />
-      ) : (
-        item.badge && (
-          <span
-            className={clsx(
-              "micro shrink-0 opacity-0 transition-opacity group-hover/rail:opacity-100 group-focus-within/rail:opacity-100 group-data-[pinned]/rail:opacity-100",
-              on ? "text-accent-ink/70" : "text-ink-4",
-            )}
-          >
-            {item.badge}
-          </span>
-        )
-      )}
+      {item.badge === "unread" && <UnreadCount on={on} />}
     </Link>
+  );
+}
+
+/* ── a heading and its pages ─────────────────────────────────────────── */
+
+/**
+ * At 62px only the heading's icon shows (tinted when the current page is in
+ * it); its pages appear when the rail is open (hover, focus or pinned) and the
+ * heading is. Long sections (Admin) carry small sub-headings.
+ */
+function RailSection({
+  section,
+  open,
+  holdsCurrent,
+  current,
+  onToggle,
+}: {
+  section: NavSection;
+  open: boolean;
+  holdsCurrent: boolean;
+  current: NavItem | undefined;
+  onToggle: () => void;
+}) {
+  const Icon = section.icon;
+  const wide =
+    "group-hover/rail:opacity-100 group-focus-within/rail:opacity-100 group-data-[pinned]/rail:opacity-100";
+  return (
+    <div className="shrink-0">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        title={section.label}
+        className={clsx(
+          "relative flex h-10 w-full items-center gap-3 rounded-[13px] pl-[9px] pr-2.5 text-left transition",
+          holdsCurrent
+            ? // At rest the icon alone says "you are in here"; opened, the page row does.
+              "bg-accent-soft text-accent-text group-hover/rail:bg-transparent group-focus-within/rail:bg-transparent group-data-[pinned]/rail:bg-transparent group-hover/rail:text-ink group-focus-within/rail:text-ink group-data-[pinned]/rail:text-ink"
+            : "text-ink-3 hover:bg-panel-2 hover:text-ink",
+        )}
+      >
+        <Icon className="size-[18px] shrink-0" strokeWidth={1.8} />
+        <span
+          className={clsx(
+            "min-w-0 flex-1 truncate text-[13px] opacity-0 transition-opacity",
+            wide,
+            holdsCurrent ? "font-semibold" : "font-medium",
+          )}
+        >
+          {section.label}
+        </span>
+        <ChevronDown
+          className={clsx("size-3.5 shrink-0 opacity-0 transition", wide, open ? "rotate-0" : "-rotate-90")}
+          strokeWidth={1.8}
+          aria-hidden
+        />
+      </button>
+      {open && (
+        <div className="ml-[20px] hidden border-l border-line py-0.5 pl-1.5 group-hover/rail:block group-focus-within/rail:block group-data-[pinned]/rail:block">
+          {section.items.map((item, index) => {
+            const heading = item.sub && item.sub !== section.items[index - 1]?.sub ? item.sub : null;
+            const on = current === item;
+            const ItemIcon = item.icon;
+            return (
+              <div key={item.href}>
+                {heading && (
+                  <span className="micro block px-2 pb-0.5 pt-2 text-ink-4">{heading}</span>
+                )}
+                <Link
+                  href={item.href}
+                  title={item.label}
+                  aria-current={on ? "page" : undefined}
+                  className={clsx(
+                    "flex h-8 items-center gap-2 rounded-[10px] px-2 transition",
+                    on ? "bg-accent text-accent-ink" : "text-ink-3 hover:bg-panel-2 hover:text-ink",
+                  )}
+                >
+                  <ItemIcon className="size-[15px] shrink-0" strokeWidth={1.8} />
+                  <span className={clsx("min-w-0 flex-1 truncate text-[12.5px]", on ? "font-semibold" : "font-medium")}>
+                    {item.label}
+                  </span>
+                </Link>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
