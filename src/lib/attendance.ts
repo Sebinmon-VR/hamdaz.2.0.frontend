@@ -100,6 +100,18 @@ export interface ScheduleInput {
   is_active: boolean;
 }
 
+/** A phone remembered for attendance: its link opens straight to Check in. */
+export interface Phone {
+  id: string;
+  person: PersonRef;
+  /** "iPhone · Safari", "Android · Chrome". */
+  label: string;
+  created_at: string;
+  last_used_at: string;
+  /** When it lapses unless used again. */
+  expires_at: string;
+}
+
 export interface Member {
   person: PersonRef;
   role_keys: string[];

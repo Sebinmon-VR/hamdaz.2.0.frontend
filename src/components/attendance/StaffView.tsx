@@ -14,6 +14,7 @@ import {
   roleText,
   type Member,
   type PersonRef,
+  type Phone,
   type Schedule,
   type ScheduleInput,
   type Site,
@@ -249,6 +250,67 @@ function PersonLine({ line, canSet, onOpen }: { line: Line; canSet: boolean; onO
   );
 }
 
+/**
+ * The phones this person's check-in link opens on without signing in. Forget
+ * one (lost, shared, handed back) and its next link asks for the Microsoft
+ * sign-in again.
+ */
+function PhonesSection({ teamId, personId }: { teamId: string; personId: string }) {
+  const phones = useSWR<Phone[]>(withQuery("/attendance/phones", { team_id: teamId }));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const mine = (phones.data ?? []).filter((p) => p.person.id === personId);
+
+  async function forget(phone: Phone) {
+    if (!window.confirm(`Forget ${phone.label}? Its next check-in link asks them to sign in again.`)) return;
+    setBusy(phone.id);
+    setError(null);
+    try {
+      await api.del(withQuery(`/attendance/phones/${phone.id}`, { team_id: teamId }));
+      await phones.mutate();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That didn't go through.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <DrawerSection title="Remembered phones" hint="open the link without signing in">
+      {error && (
+        <div className="mb-2">
+          <Note tone="danger">{error}</Note>
+        </div>
+      )}
+      {phones.error ? (
+        <p className="text-[12px] text-ink-3">Couldn&rsquo;t load the phones.</p>
+      ) : !phones.data ? (
+        <p className="text-[12px] text-ink-4">Loading…</p>
+      ) : mine.length === 0 ? (
+        <p className="text-[12px] text-ink-3">
+          None yet. Their phone is remembered the first time they sign in on the check-in page.
+        </p>
+      ) : (
+        <ul className="divide-y divide-line rounded-md border border-line">
+          {mine.map((p) => (
+            <li key={p.id} className="flex items-center gap-3 px-3 py-2 text-[13px]">
+              <div className="min-w-0 flex-1">
+                <span className="block font-medium text-ink">{p.label}</span>
+                <span className="block text-[11.5px] text-ink-4">
+                  Last used {fmtDate(p.last_used_at)} · until {fmtDate(p.expires_at)} unless used again
+                </span>
+              </div>
+              <Btn variant="danger" loading={busy === p.id} onClick={() => void forget(p)}>
+                Forget
+              </Btn>
+            </li>
+          ))}
+        </ul>
+      )}
+    </DrawerSection>
+  );
+}
+
 function ScheduleDrawer({
   teamId,
   schedule,
@@ -470,6 +532,10 @@ function ScheduleDrawer({
         </div>
         {badDates && <p className="mt-2 text-[12px] text-danger">&lsquo;Until&rsquo; has to be on or after &lsquo;From&rsquo;.</p>}
       </DrawerSection>
+
+      {(schedule?.person.id ?? userId) && (
+        <PhonesSection teamId={teamId} personId={schedule?.person.id ?? userId} />
+      )}
 
       <DrawerSection title="Other">
         <Labeled label="Note" hint="For managers; staff don't see it.">
