@@ -2006,11 +2006,16 @@ export interface SupplierDetailsOut {
   /** The offer this quote is priced from. */
   is_selected: boolean;
   details: Record<string, string | string[] | null>;
-  /** Only for blank or different fields: the value and where it was read. */
-  suggestions: Record<string, { value: string | string[]; source: string }>;
+  /** Only for blank or different fields: the value and where it was read —
+   *  with, when the model read it, the exact text it read it from. */
+  suggestions: Record<string, { value: string | string[]; source: string; evidence?: string }>;
   /** Labels of the blank fields, in the form's order. */
   missing: string[];
   may_edit: boolean;
+  /** When "Read details with AI" last ran, which model, and what our checks dropped. */
+  read_by?: string | null;
+  read_at?: string | null;
+  read_dropped?: string[];
 }
 
 export interface SupplierDetailsFormOut {

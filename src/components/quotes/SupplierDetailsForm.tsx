@@ -68,6 +68,17 @@ export function SupplierDetailsForm({ quoteId }: { quoteId: string }) {
     }
   }, [supplier]);
 
+  // A strong model reads the supplier's quotation and emails; what it finds
+  // comes back as suggestions beside each field, checked by the server first.
+  const readWithAi = useAction(async () => {
+    if (!supplier) return;
+    const next = await api.post<SupplierDetailsFormOut>(
+      `/quote-requests/${quoteId}/supplier-quotes/${supplier.supplier_quote_id}/details/read`,
+    );
+    await mutate(next, { revalidate: false });
+    return next;
+  });
+
   const save = useAction(async () => {
     if (!supplier) return;
     const next = await api.put<SupplierDetailsFormOut>(
@@ -133,15 +144,26 @@ export function SupplierDetailsForm({ quoteId }: { quoteId: string }) {
         }
         action={
           editable ? (
-            <Button
-              variant="accent"
-              size="sm"
-              loading={save.pending}
-              disabled={!dirty}
-              onClick={() => save.run()}
-            >
-              Save details
-            </Button>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                icon={Sparkles}
+                loading={readWithAi.pending}
+                onClick={() => readWithAi.run()}
+                title="Claude reads the supplier's quotation and emails and suggests every field. Under a US cent."
+              >
+                {readWithAi.pending ? "Reading…" : "Read details with AI"}
+              </Button>
+              <Button
+                variant="accent"
+                size="sm"
+                loading={save.pending}
+                disabled={!dirty}
+                onClick={() => save.run()}
+              >
+                Save details
+              </Button>
+            </div>
           ) : undefined
         }
       />
@@ -179,13 +201,28 @@ export function SupplierDetailsForm({ quoteId }: { quoteId: string }) {
           {save.error}
         </InlineNotice>
       )}
+      {readWithAi.error && (
+        <InlineNotice tone="danger" className="mt-3">
+          {readWithAi.error}
+        </InlineNotice>
+      )}
+      {supplier.read_by && (
+        <p className="mt-2 text-[11.5px] text-ink-4">
+          Read by {modelLabel(supplier.read_by)}
+          {supplier.read_at ? ` on ${new Date(supplier.read_at).toLocaleString()}` : ""}. Hover a
+          suggestion to see the text it was read from.
+          {(supplier.read_dropped ?? []).length > 0 &&
+            ` Dropped by our checks: ${(supplier.read_dropped ?? []).join("; ")}.`}
+        </p>
+      )}
 
       {editable && pending.length > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[12px] bg-accent-soft/60 px-3 py-2 text-[12.5px]">
           <Sparkles className="size-4 shrink-0 text-accent" strokeWidth={2} />
           <span className="min-w-0 flex-1">
             {pending.length} detail{pending.length === 1 ? "" : "s"} read from the supplier&apos;s
-            quotation and emails. Check them before saving.
+            quotation and emails{supplier.read_by ? ` by ${modelLabel(supplier.read_by)}` : ""}.
+            Check them before saving.
           </span>
           <Button size="sm" onClick={() => pending.forEach(use)}>
             Use all
@@ -222,7 +259,11 @@ export function SupplierDetailsForm({ quoteId }: { quoteId: string }) {
                       <button
                         type="button"
                         onClick={() => use(field.key)}
-                        title={`From ${offered.source}`}
+                        title={
+                          offered.evidence
+                            ? `From ${offered.source}. Read from: “${offered.evidence}”`
+                            : `From ${offered.source}`
+                        }
                         className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-left text-[11px] text-accent"
                       >
                         <Sparkles className="size-3 shrink-0" strokeWidth={2.2} />
@@ -244,4 +285,11 @@ export function SupplierDetailsForm({ quoteId }: { quoteId: string }) {
       </datalist>
     </Panel>
   );
+}
+
+/** "anthropic:claude-opus-5-5" → "Claude Opus 5.5". */
+function modelLabel(who: string): string {
+  const id = who.split(":").pop() ?? who;
+  const m = /^claude-(haiku|sonnet|opus)-(\d+)-(\d+)$/.exec(id);
+  return m ? `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : id;
 }

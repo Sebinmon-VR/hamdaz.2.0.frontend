@@ -245,6 +245,8 @@ function Body({ check }: { check: Verification }) {
 
   return (
     <>
+      {fig.insights && <Glance check={check} />}
+
       {/* ── what was found ── */}
       <Band>What was found</Band>
       {(check.ai_summary || check.ai_note) && (
@@ -317,6 +319,7 @@ function Body({ check }: { check: Verification }) {
       ) : (
         <LegacyLines check={check} />
       )}
+      {fig.history && <HistoryView check={check} />}
     </>
   );
 }
@@ -672,6 +675,370 @@ function LegacyLines({ check }: { check: Verification }) {
           </Grid>
         </div>
       </div>
+    </>
+  );
+}
+
+const KIND_COLOUR: Record<string, string> = {
+  total: "var(--color-ink, #22303f)",
+  cost: "#0e5e80",
+  charge: "#b8226a",
+  landed: "#9fc3d4",
+};
+
+/** Views 1–6: where the money goes, margins two ways, the cost mix, the
+ *  discount headroom, the risks and the other offers — drawn from the check. */
+function Glance({ check }: { check: Verification }) {
+  const fig = check.figures;
+  const v = fig.insights!;
+  const cur = fig.currency;
+  // The waterfall as rows: each bar starts where the last one left off.
+  const sale = Number(v.waterfall[0]?.amount ?? 0) || 1;
+  let run = 0;
+  const steps = v.waterfall.map((s, i) => {
+    const a = Number(s.amount);
+    let from: number;
+    let to: number;
+    if (s.kind === "total") {
+      from = 0;
+      to = a;
+      run = a;
+    } else {
+      from = run + a;
+      to = run;
+      run = from;
+    }
+    return { ...s, i, from: (Math.min(from, to) / sale) * 100, width: (Math.abs(to - from) / sale) * 100 };
+  });
+  const lines = fig.lines.filter((l) => l.margin_percent !== null);
+  const values = lines.flatMap((l) => [Number(l.margin_percent), Number(l.before_charges_percent ?? l.margin_percent)]);
+  const high = Math.max(40, ...values.map((x) => x + 5));
+  const low = Math.min(0, ...values);
+  const at = (x: number) => ((x - low) / (high - low)) * 100;
+  const walk = Number(fig.walk_away);
+  const h = v.headroom;
+  const lo = Number(h.landed);
+  const top = Math.max(Number(h.sale), Number(h.walk_away_price));
+  const span = top - lo || 1;
+  const pos = (x: number) => 4 + ((x - lo) / span) * 92;
+  const toWalk = Number(h.to_walk_away_percent ?? 0);
+
+  return (
+    <>
+      <Band>At a glance</Band>
+      <div className="grid gap-x-6 gap-y-4 px-4 py-3 lg:grid-cols-2">
+        <section className="lg:col-span-2">
+          <h4 className="mb-1.5 text-[12.5px] font-semibold text-ink">Where the money goes ({cur})</h4>
+          <div className="space-y-1">
+            {steps.map((s) => (
+              <div key={s.i} className="grid grid-cols-[minmax(0,180px)_minmax(0,1fr)_104px] items-center gap-2 text-[12px]">
+                <span className="truncate text-ink-2">{s.label}</span>
+                <div className="relative h-4 bg-panel-2">
+                  <div
+                    className="absolute inset-y-0"
+                    style={{ left: `${s.from}%`, width: `${Math.max(s.width, 0.4)}%`, background: s.i === steps.length - 1 ? "#d62d2d" : KIND_COLOUR[s.kind] }}
+                  />
+                </div>
+                <span className="tnum text-right font-semibold">
+                  {Number(s.amount) < 0 ? "−" : ""}
+                  {decimal(String(Math.abs(Number(s.amount))))}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <h4 className="mb-1.5 text-[12.5px] font-semibold text-ink">Margin by line, two ways</h4>
+          {lines.map((l) => {
+            const a = Number(l.margin_percent);
+            const b = l.before_charges_percent ? Number(l.before_charges_percent) : null;
+            return (
+              <div key={l.line} className="mb-1.5 text-[12px]">
+                <div className="flex justify-between gap-2">
+                  <span className="truncate text-ink-2">
+                    {l.line} {l.name}
+                  </span>
+                  <span className="tnum shrink-0 font-semibold">
+                    {a.toFixed(1)}%{b !== null && <span className="text-second-text"> → {b.toFixed(1)}%</span>}
+                  </span>
+                </div>
+                <div className="relative mt-1 h-3">
+                  <div className="absolute inset-x-0 top-1.5 h-px bg-line" />
+                  <div className="absolute top-0 bottom-0 border-l-2 border-dashed border-danger" style={{ left: `${at(walk)}%` }} />
+                  {b !== null && (
+                    <div className="absolute top-[5px] h-[3px] bg-[#9fc3d4]" style={{ left: `${at(Math.min(a, b))}%`, width: `${Math.abs(at(b) - at(a))}%` }} />
+                  )}
+                  <span className="absolute top-0 size-3 -translate-x-1/2 rounded-full bg-[#0e5e80]" style={{ left: `${at(a)}%` }} />
+                  {b !== null && <span className="absolute top-0 size-3 -translate-x-1/2 rounded-full bg-[#b8226a]" style={{ left: `${at(b)}%` }} />}
+                </div>
+              </div>
+            );
+          })}
+          <p className="text-[11px] text-ink-4">
+            <span className="text-[#0e5e80]">●</span> as costed · <span className="text-[#b8226a]">●</span> on the supplier&rsquo;s price, before charges ·{" "}
+            <span className="text-danger">┆</span> walk-away {walk}%
+          </p>
+        </section>
+
+        <section className="space-y-3">
+          <div>
+            <h4 className="mb-1.5 text-[12.5px] font-semibold text-ink">What the landed cost is made of</h4>
+            <div className="flex h-3.5">
+              {v.cost_mix.map((p, i) => (
+                <div key={i} style={{ width: `${Number(p.share ?? 0)}%`, background: KIND_COLOUR[p.kind] ?? "#0e5e80" }} />
+              ))}
+            </div>
+            <ul className="mt-1.5 space-y-0.5 text-[12px]">
+              {v.cost_mix.map((p, i) => (
+                <li key={i} className="flex justify-between gap-2">
+                  <span className="text-ink-2">
+                    <span style={{ color: KIND_COLOUR[p.kind] ?? "#0e5e80" }}>■</span> {p.label}
+                  </span>
+                  <span className="tnum">
+                    {decimal(p.amount)} <span className="text-ink-4">({decimalPercent(p.share)})</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div>
+            <h4 className="mb-1.5 text-[12.5px] font-semibold text-ink">How far a discount can go</h4>
+            <div className="relative h-6">
+              <div className="absolute inset-x-0 top-3 h-px bg-line" />
+              <div className="absolute top-[10px] h-[5px] bg-[#0e5e80]" style={{ left: `${pos(lo)}%`, width: `${pos(Number(h.sale)) - pos(lo)}%` }} />
+              <div className="absolute top-0 bottom-0 border-l-2 border-ink" style={{ left: `${pos(lo)}%` }} />
+              <div className="absolute top-0 bottom-0 border-l-2 border-dashed border-danger" style={{ left: `${pos(Number(h.walk_away_price))}%` }} />
+              <span className="absolute top-1.5 size-3.5 -translate-x-1/2 rounded-full border-2 border-panel bg-danger" style={{ left: `${pos(Number(h.sale))}%` }} />
+            </div>
+            <p className="text-[12px] text-ink-2">
+              Loss below {amount(h.landed, cur)} · walk-away {amount(h.walk_away_price, cur)}. Up to{" "}
+              <b>{decimalPercent(h.to_loss_percent)}</b> off before a loss;{" "}
+              {toWalk < 0 ? (
+                <span className="text-danger">already {Math.abs(toWalk).toFixed(1)}% under the walk-away price.</span>
+              ) : (
+                <>{toWalk.toFixed(1)}% off reaches the walk-away.</>
+              )}
+            </p>
+          </div>
+        </section>
+
+        {v.risks.length > 0 && (
+          <section className="lg:col-span-2">
+            <h4 className="mb-1.5 text-[12.5px] font-semibold text-ink">Risks and dates</h4>
+            <div className="flex flex-wrap gap-1.5">
+              {v.risks.map((r, i) => (
+                <Badge key={i} tone={r.level === "high" ? "danger" : "neutral"}>
+                  {r.label}
+                </Badge>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {v.offers && v.offers.lines.length > 0 && (
+          <section className="lg:col-span-2">
+            <h4 className="mb-1.5 text-[12.5px] font-semibold text-ink">
+              Chosen supplier against the other offers · cheapest everywhere would save {amount(v.offers.saving, cur)}
+            </h4>
+            <Grid columns="minmax(0,1fr) 150px 150px 150px">
+              <GridHead>
+                <Th>Line</Th>
+                <Th align="right">Chosen</Th>
+                <Th align="right">Cheapest</Th>
+                <Th align="right">Dearest</Th>
+              </GridHead>
+              {v.offers.lines.map((o) => (
+                <GridRow key={o.line}>
+                  <Td wrap>
+                    {o.line} {o.name}
+                  </Td>
+                  {(
+                    [
+                      [o.chosen, o.chosen_supplier],
+                      [o.cheapest, o.cheapest_supplier],
+                      [o.dearest, o.dearest_supplier],
+                    ] as const
+                  ).map(([price, who], i) => (
+                    <Td key={i} align="right" wrap>
+                      <Num>{decimal(price)}</Num>
+                      <span className="block text-[10.5px] text-ink-4">{who}</span>
+                    </Td>
+                  ))}
+                </GridRow>
+              ))}
+            </Grid>
+          </section>
+        )}
+      </div>
+    </>
+  );
+}
+
+const OUTCOME: Record<string, string> = { won: "Won", lost: "Lost", open: "Open" };
+
+/** Views 7–10: the win chance, the customer, the same items before, the
+ *  supplier's record — each with the number of quotes behind it. */
+function HistoryView({ check }: { check: Verification }) {
+  const hx = check.figures.history!;
+  const cur = check.figures.currency;
+  const c = hx.chance;
+  return (
+    <>
+      <Band>History</Band>
+      <div className="space-y-3 px-4 py-3 text-[12.5px]">
+        {c && (
+          <p className="text-ink-2">
+            <b className="text-ink">Chance of winning: {(Number(c.probability) * 100).toFixed(0)}%.</b> This customer: {c.customer_won ?? 0} won of{" "}
+            {c.customer_decided ?? 0} decided; all customers: {((c.organisation_baseline ?? 0) * 100).toFixed(0)}% of {c.organisation_decided ?? 0}.{" "}
+            <span className="text-ink-4">{c.note}</span>
+          </p>
+        )}
+        {hx.margins &&
+          (hx.margins.enough ? (
+            <div>
+              <h4 className="mb-1 font-semibold text-ink">How our past quotes did at each margin</h4>
+              {hx.margins.bands
+                .filter((b) => b.decided > 0)
+                .map((b) => (
+                  <div key={b.band} className="grid grid-cols-[110px_minmax(0,1fr)_90px] items-center gap-2 text-[12px]">
+                    <span className={b.band === hx.margins!.this_band ? "font-semibold text-ink" : "text-ink-2"}>{b.band}</span>
+                    <div className="h-3 bg-panel-2">
+                      <div className="h-full bg-[#0e5e80]" style={{ width: `${(b.won / b.decided) * 100}%` }} />
+                    </div>
+                    <span className="tnum text-right">
+                      {Math.round((b.won / b.decided) * 100)}% <span className="text-ink-4">of {b.decided}</span>
+                    </span>
+                  </div>
+                ))}
+            </div>
+          ) : (
+            <p className="text-ink-4">
+              Win rate by margin isn&rsquo;t drawn yet: only {hx.margins.decided} of our quotes have a decided outcome in Zoho (it needs 10).
+            </p>
+          ))}
+      </div>
+      {hx.customer && (
+        <Grid columns="minmax(0,1fr) 70px 60px 60px 60px 130px">
+          <GridHead>
+            <Th>{hx.customer.name}</Th>
+            <Th align="right">Quotes</Th>
+            <Th align="right">Won</Th>
+            <Th align="right">Lost</Th>
+            <Th align="right">Open</Th>
+            <Th align="right">Won value</Th>
+          </GridHead>
+          {(
+            [
+              ["All time, in Zoho", hx.customer.all],
+              ["Last 12 months", hx.customer.last_12_months],
+            ] as const
+          ).map(([label, n]) => (
+            <GridRow key={label}>
+              <Td>{label}</Td>
+              <Td align="right">
+                <Num>{n.quotes}</Num>
+              </Td>
+              <Td align="right">
+                <Num>{n.won}</Num>
+              </Td>
+              <Td align="right">
+                <Num>{n.lost}</Num>
+              </Td>
+              <Td align="right">
+                <Num>{n.open}</Num>
+              </Td>
+              <Td align="right">
+                <Num>{amount(n.won_value, cur)}</Num>
+              </Td>
+            </GridRow>
+          ))}
+        </Grid>
+      )}
+      {hx.customer && (
+        <p className="px-4 py-1.5 text-[11.5px] text-ink-4">
+          In our system: {hx.customer.ours.quotes} other quote(s) for this customer; {hx.customer.ours.came_back_for_discount} came back for a discount.
+        </p>
+      )}
+      {(hx.items ?? []).length > 0 ? (
+        <Grid columns="minmax(0,1fr) 92px minmax(0,1fr) 84px 84px 64px 60px">
+          <GridHead>
+            <Th>Quoted before</Th>
+            <Th>Date</Th>
+            <Th>Customer</Th>
+            <Th align="right">Cost</Th>
+            <Th align="right">Sold at</Th>
+            <Th align="right">Margin</Th>
+            <Th>Outcome</Th>
+          </GridHead>
+          {(hx.items ?? []).flatMap((item) =>
+            item.past.map((p, i) => (
+              <GridRow key={`${item.line}-${i}`}>
+                <Td wrap>
+                  {i === 0 && <span className="mr-1 font-semibold">{item.part}</span>}
+                  <span className="text-ink-3">{p.reference ?? "—"}</span>
+                </Td>
+                <Td muted>{p.date}</Td>
+                <Td wrap muted>
+                  {p.customer}
+                </Td>
+                <Td align="right">
+                  <Num>{decimal(p.cost)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num>{decimal(p.sell)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num>{decimalPercent(p.margin_percent)}</Num>
+                </Td>
+                <Td>{OUTCOME[p.outcome ?? ""] ?? "—"}</Td>
+              </GridRow>
+            )),
+          )}
+        </Grid>
+      ) : (
+        <p className="px-4 py-1.5 text-[11.5px] text-ink-4">None of these part numbers was quoted before.</p>
+      )}
+      {(hx.suppliers ?? []).length > 0 && (
+        <Grid columns="minmax(0,1fr) 110px 70px 56px 56px minmax(0,1.4fr)">
+          <GridHead>
+            <Th>Supplier</Th>
+            <Th align="right">Earlier quotes</Th>
+            <Th align="right">Chosen</Th>
+            <Th align="right">Won</Th>
+            <Th align="right">Lost</Th>
+            <Th>Earlier prices for these parts</Th>
+          </GridHead>
+          {(hx.suppliers ?? []).map((s) => (
+            <GridRow key={s.name}>
+              <Td wrap>{s.name}</Td>
+              <Td align="right">
+                <Num>{s.quoted}</Num>
+              </Td>
+              <Td align="right">
+                <Num>{s.chosen}</Num>
+              </Td>
+              <Td align="right">
+                <Num>{s.won}</Num>
+              </Td>
+              <Td align="right">
+                <Num>{s.lost}</Num>
+              </Td>
+              <Td wrap muted>
+                <span className="text-[12px]">
+                  {s.earlier_prices.length
+                    ? s.earlier_prices
+                        .slice(-4)
+                        .map((p) => `${p.part} ${decimal(p.price)} (${p.date ?? ""})`)
+                        .join(", ")
+                    : "none"}
+                </span>
+              </Td>
+            </GridRow>
+          ))}
+        </Grid>
+      )}
+      {hx.zoho !== "ok" && <p className="px-4 py-1.5 text-[11.5px] text-ink-4">{hx.zoho}</p>}
     </>
   );
 }

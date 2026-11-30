@@ -116,6 +116,96 @@ export interface DocumentRead {
   total: string | null;
 }
 
+/** Views 1–6 of the approver plan, from the quote and its check. */
+export interface Insights {
+  waterfall: { label: string; amount: string; kind: "total" | "cost" | "charge" | "landed" }[];
+  cost_mix: { label: string; amount: string; share: string | null; kind: string }[];
+  headroom: {
+    sale: string;
+    landed: string;
+    walk_away_price: string;
+    walk_away_percent: string;
+    to_loss_percent: string | null;
+    to_walk_away_percent: string | null;
+    ladder: { discount: string; margin_percent: string | null; status: string }[];
+  };
+  offers: {
+    suppliers: number;
+    saving: string;
+    lines: {
+      line: number;
+      name: string;
+      chosen: string;
+      chosen_supplier: string | null;
+      cheapest: string;
+      cheapest_supplier: string;
+      dearest: string;
+      dearest_supplier: string;
+      offers: number;
+    }[];
+  } | null;
+  risks: { label: string; level: "high" | "normal" }[];
+}
+
+interface Counts {
+  quotes: number;
+  won: number;
+  lost: number;
+  open: number;
+  won_value: string;
+}
+
+/** Views 7–10, from our quote history and Zoho's outcomes. */
+export interface History {
+  zoho: string;
+  error?: string;
+  chance: {
+    probability: string;
+    customer_decided: number | null;
+    customer_won: number | null;
+    organisation_decided: number | null;
+    organisation_baseline: number | null;
+    note: string | null;
+  } | null;
+  customer?: {
+    name: string;
+    all: Counts;
+    last_12_months: Counts;
+    last_quoted: string | null;
+    ours: { quotes: number; came_back_for_discount: number };
+  };
+  margins?: {
+    decided: number;
+    enough: boolean;
+    this_band: string | null;
+    bands: { band: string; won: number; decided: number }[];
+  };
+  items?: {
+    line: number;
+    part: string | null;
+    name: string;
+    past: {
+      date: string | null;
+      reference: string | null;
+      customer: string | null;
+      currency: string | null;
+      quantity: string;
+      cost: string | null;
+      sell: string;
+      margin_percent: string | null;
+      outcome: "won" | "lost" | "open" | null;
+    }[];
+  }[];
+  suppliers?: {
+    name: string;
+    quoted: number;
+    chosen: number;
+    won: number;
+    lost: number;
+    earlier_prices: { part: string; price: string; currency: string; date: string | null }[];
+  }[];
+}
+
 export interface VerificationFigures {
   reference: string;
   title: string;
@@ -132,6 +222,8 @@ export interface VerificationFigures {
   margin_percent: string | null;
   suppliers: string[];
   build_up?: BuildUpTotals;
+  insights?: Insights;
+  history?: History;
   /** The sender's answer to the margin gaps, given on sending. */
   explanation?: { text: string; by: string | null; at: string | null };
   documents?: DocumentRead[];
