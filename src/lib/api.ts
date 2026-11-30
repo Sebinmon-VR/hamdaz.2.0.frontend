@@ -130,7 +130,8 @@ export function apiUrl(path: string, query?: Query): string {
 // Payroll is the third, for the same reason: Postgres only, and one change —
 // a salary revision, a month approved — moves the employee, the month, its
 // lines and the log together.
-const REVALIDATE_AFTER_WRITE = ["/hr", "/projects", "/payroll"];
+// Attendance too: Postgres only, and a schedule changed moves the day board.
+const REVALIDATE_AFTER_WRITE = ["/hr", "/projects", "/payroll", "/attendance"];
 
 /** Revalidate — never clear. Screens keep the last answer while the next loads. */
 function invalidateModule(path: string): void {

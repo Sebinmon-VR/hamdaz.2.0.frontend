@@ -12,6 +12,7 @@ import {
   GaugeCircle,
   KeyRound,
   ListChecks,
+  MapPinCheck,
   NotebookPen,
   Pencil,
   Trash2,
@@ -90,6 +91,9 @@ export default function TeamPage({ params }: { params: Promise<{ slug: string }>
   // their own work on this team — rather than an empty one.
   const doesProjects = holds("projects");
   const showDashboard = session.can("dashboard", "team") && holds("dashboard");
+  // Attendance is not a module grant: the API lets the team's manager (the
+  // team_manager role, not a lead) or an administrator set it up, for any team.
+  const managesAttendance = isAdmin || heldHere.includes("team_manager");
 
   return (
     <div className="space-y-4">
@@ -122,6 +126,11 @@ export default function TeamPage({ params }: { params: Promise<{ slug: string }>
             {oversees && doesReports && (
               <LinkButton href={`/teams/${slug}/reports`} icon={NotebookPen}>
                 Reports
+              </LinkButton>
+            )}
+            {managesAttendance && (
+              <LinkButton href={`/teams/${slug}/attendance`} icon={MapPinCheck}>
+                Attendance
               </LinkButton>
             )}
             {isAdmin && (

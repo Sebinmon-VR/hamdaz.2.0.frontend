@@ -39,6 +39,7 @@ import {
   ListChecks,
   MailSearch,
   Map as MapIcon,
+  MapPinCheck,
   Network,
   NotebookPen,
   ReceiptText,
@@ -287,6 +288,13 @@ export function buildNav(session: Session): Nav {
         badge: "hr",
       });
     }
+  }
+  // Attendance, for whoever sets it up and reads it: a team's manager or a
+  // super user. Not a module grant: the API's rule is the team manager role
+  // (or an admin role), and this mirrors it. Staff check in from the link
+  // IT Support sends them in Teams, which needs no menu.
+  if (roles.is_admin || session.teams.some((t) => t.role_keys.includes("team_manager"))) {
+    people.push({ label: "Attendance", href: "/attendance", icon: MapPinCheck, match: "/attendance" });
   }
   // The two HR pages that are not HR's. Both endpoints behind them take a
   // bare session and narrow themselves to the caller's own rows, so everybody
