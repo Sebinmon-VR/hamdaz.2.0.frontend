@@ -220,13 +220,19 @@ export default function QuoteRequestPage({
   // Sent with `send_anyway` only after somebody has read the mistakes the
   // check found and chosen to send it regardless; the server refuses
   // otherwise, and the verification report says who chose to.
-  const submit = useAction(async (sendAnyway: boolean = false) =>
-    api.post<QuoteRequestOut>(`/quote-requests/${id}/submit`, { send_anyway: sendAnyway }),
+  // `explanation` answers the margin gaps the check found; it goes into the
+  // verification report and the approval mail.
+  const submit = useAction(async (sendAnyway: boolean = false, explanation: string = "") =>
+    api.post<QuoteRequestOut>(`/quote-requests/${id}/submit`, {
+      send_anyway: sendAnyway,
+      explanation: explanation.trim() || null,
+    }),
   );
   // The second check: our recalculation and a second model reading the
   // supplier's documents. Run before every send; see `send` below.
   const check = useVerification(data);
   const [mistakes, setMistakes] = useState<Verification | null>(null);
+  const [explanation, setExplanation] = useState("");
   // Returns an explicit `true` rather than the call's own result. A 204 gives
   // back undefined and so does a failed action, so the result alone cannot tell
   // the two apart — and navigating away on a delete that did not happen is the
@@ -313,22 +319,26 @@ export default function QuoteRequestPage({
   /**
    * Send for approval, checked first. The check is reused when the quote is
    * unchanged since it ran, so pressing Send twice is not paid for twice.
-   * Mistakes stop it here with the list and a choice; anything less goes
-   * straight on. A check that cannot run does not stop a send — the server
-   * runs it again on the way through and decides.
+   * Mistakes and margin gaps stop it here with the list: mistakes with a
+   * choice, margin gaps with a box to say why. Anything less goes straight
+   * on. A check that cannot run does not stop a send — the server runs it
+   * again on the way through and decides.
    */
-  async function send(anyway = false) {
-    if (!anyway) {
+  async function send(confirmed = false) {
+    let latest = mistakes;
+    if (!confirmed) {
       const state = await check.run.run();
-      const latest = state?.latest;
-      if (latest && latest.errors > 0) {
+      latest = state?.latest ?? null;
+      if (latest && (latest.errors > 0 || (latest.gaps ?? 0) > 0)) {
+        setExplanation("");
         setMistakes(latest);
         return;
       }
     }
-    const sent = await submit.run(anyway);
+    const sent = await submit.run(Boolean(latest && latest.errors > 0), explanation);
     if (sent) {
       setMistakes(null);
+      setExplanation("");
       await mutate(sent, { revalidate: false });
       void check.mutate();
     }
@@ -520,7 +530,9 @@ export default function QuoteRequestPage({
             label: "Verification",
             count:
               (check.data?.latest?.current
-                ? check.data.latest.errors + check.data.latest.warnings
+                ? check.data.latest.errors +
+                  (check.data.latest.gaps ?? 0) +
+                  check.data.latest.warnings
                 : 0) || undefined,
           },
         ] as const)
@@ -1193,18 +1205,31 @@ export default function QuoteRequestPage({
         }}
       />
 
-      {/* What the check found, before the quote goes. Mistakes only: a quote
-          with things to check goes straight on, and the approver reads them
-          in the report. */}
+      {/* What the check found, before the quote goes: mistakes and margin
+          gaps. A quote with only things to check goes straight on, and the
+          approver reads them in the report. */}
       <Modal
         open={mistakes !== null}
         onClose={() => setMistakes(null)}
         title={
           mistakes
-            ? `The check found ${mistakes.errors} mistake${mistakes.errors === 1 ? "" : "s"}`
+            ? [
+                mistakes.errors > 0
+                  ? `${mistakes.errors} mistake${mistakes.errors === 1 ? "" : "s"}`
+                  : null,
+                (mistakes.gaps ?? 0) > 0
+                  ? `${mistakes.gaps} margin gap${mistakes.gaps === 1 ? "" : "s"}`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" and ") + " found"
             : "The check found mistakes"
         }
-        description="Fix them and send again, or send it anyway. The approvers' report will say it was sent with these open."
+        description={
+          mistakes && (mistakes.gaps ?? 0) > 0
+            ? "A margin gap: the margin shown isn't the margin on the supplier's prices, and the cost sheet doesn't say why. Say why below — the approvers read it in the report — or fix it first."
+            : "Fix them and send again, or send it anyway. The approvers' report will say it was sent with these open."
+        }
         footer={
           <>
             <Button
@@ -1216,22 +1241,32 @@ export default function QuoteRequestPage({
               Fix first
             </Button>
             <Button
-              variant="danger"
+              variant={mistakes && mistakes.errors > 0 ? "danger" : "accent"}
               icon={Send}
               loading={submit.pending}
+              disabled={Boolean(
+                mistakes && (mistakes.gaps ?? 0) > 0 && explanation.trim().length < 5,
+              )}
               onClick={() => send(true)}
             >
-              Send anyway
+              {mistakes && mistakes.errors > 0 ? "Send anyway" : "Explain and send"}
             </Button>
           </>
         }
       >
         <ul className="space-y-2">
           {(mistakes?.findings ?? [])
-            .filter((f) => f.severity === "error")
+            .filter((f) => f.severity === "error" || f.severity === "gap")
             .map((f, i) => (
               <li key={i} className="text-[12.5px] leading-relaxed">
-                <span className="font-semibold text-danger">
+                <span
+                  className={
+                    f.severity === "error"
+                      ? "font-semibold text-danger"
+                      : "font-semibold text-second-text"
+                  }
+                >
+                  {f.severity === "gap" ? "Margin gap · " : ""}
                   {f.line ? `Line ${f.line}: ` : ""}
                   {f.title}
                 </span>
@@ -1239,6 +1274,20 @@ export default function QuoteRequestPage({
               </li>
             ))}
         </ul>
+        {mistakes && (mistakes.gaps ?? 0) > 0 && (
+          <label className="mt-3 block">
+            <span className="mb-1 block text-[12px] font-medium text-ink-2">
+              Why is the margin different?
+            </span>
+            <Textarea
+              value={explanation}
+              onChange={(e) => setExplanation(e.target.value)}
+              placeholder="e.g. AED 62.50 a unit is our own delivery to the site; the three wrenches are one set the customer asked for."
+              maxLength={2000}
+              className="min-h-20!"
+            />
+          </label>
+        )}
         {mistakes && mistakes.warnings > 0 && (
           <p className="mt-3 text-[12px] text-ink-3">
             Also {mistakes.warnings} thing{mistakes.warnings === 1 ? "" : "s"} to check, on the

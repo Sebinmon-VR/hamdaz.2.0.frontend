@@ -75,10 +75,13 @@ export function VerificationBadge({
   onOpen: () => void;
 }) {
   if (!check) return null;
+  const gaps = check.gaps ?? 0;
   const text =
     check.errors > 0
       ? `${check.errors} mistake${check.errors > 1 ? "s" : ""}`
-      : check.warnings > 0
+      : gaps > 0
+        ? `${gaps} margin gap${gaps > 1 ? "s" : ""}`
+        : check.warnings > 0
         ? `${check.warnings} to check`
         : "Checked";
   return (
@@ -211,6 +214,14 @@ export function VerificationPanel({
               mistake{latest.errors === 1 ? "" : "s"} still open ({relative(latest.sent_anyway_at)}).
             </div>
           )}
+          {latest?.figures.explanation?.text && (
+            <div className="border-t border-line bg-second-soft/40 px-4 py-2 text-[12px] text-second-text">
+              <span className="font-semibold">
+                Margin gap explained by {latest.figures.explanation.by ?? "the sender"}:
+              </span>{" "}
+              {latest.figures.explanation.text}
+            </div>
+          )}
           {latest?.emailed_to && (
             <div className="border-t border-line px-4 py-1.5 text-[11.5px] text-ink-4">
               Report emailed to {latest.emailed_to}
@@ -229,7 +240,6 @@ export function VerificationPanel({
 
 function Body({ check }: { check: Verification }) {
   const fig = check.figures;
-  const cur = fig.currency;
   const findings = byWeight(check.findings);
   const who = modelName(check.ai_model);
 
@@ -298,7 +308,321 @@ function Body({ check }: { check: Verification }) {
         ))}
       </Grid>
 
-      {/* ── line by line ── */}
+      {fig.build_up ? (
+        <>
+          <BuildUp check={check} />
+          <Margins check={check} />
+          {(fig.documents ?? []).length > 0 && <ReadTwice check={check} />}
+        </>
+      ) : (
+        <LegacyLines check={check} />
+      )}
+    </>
+  );
+}
+
+function lineStatus(status: string) {
+  return (
+    <span
+      className={clsx(
+        "text-[11.5px] font-semibold",
+        status === "problem" && "text-danger",
+        status === "gap" && "text-second-text",
+        status === "check" && "text-warn",
+        status === "ok" && "text-positive",
+      )}
+    >
+      {status === "problem"
+        ? "Mistake"
+        : status === "gap"
+          ? "Margin gap"
+          : status === "check"
+            ? "Check"
+            : "OK"}
+    </span>
+  );
+}
+
+function itemName(line: Verification["figures"]["lines"][number]) {
+  return (
+    <>
+      {line.part && !line.name.includes(line.part) && (
+        <span className="mr-1.5 font-semibold">{line.part}</span>
+      )}
+      <span className="text-ink-2">{line.name}</span>
+    </>
+  );
+}
+
+/** Each line's cost, explained: the supplier's printed price, the charge on
+ *  top, and what was costed. A unit at a time. */
+function BuildUp({ check }: { check: Verification }) {
+  const fig = check.figures;
+  const cur = fig.currency;
+  const t = fig.build_up!;
+  return (
+    <>
+      <Band>Cost build-up by line (a unit)</Band>
+      <div className="no-bar overflow-x-auto">
+        <div className="min-w-[860px]">
+          <Grid columns="32px minmax(0,1fr) 72px minmax(0,1.1fr) 92px 84px 96px 92px 64px">
+            <GridHead>
+              <Th>#</Th>
+              <Th>Item</Th>
+              <Th align="right">Qty</Th>
+              <Th>Supplier&rsquo;s items (printed, before tax)</Th>
+              <Th align="right">Supplier</Th>
+              <Th align="right">+ Charge</Th>
+              <Th align="right">= Cost {cur}</Th>
+              <Th align="right">Landed</Th>
+              <Th>Status</Th>
+            </GridHead>
+            {fig.lines.map((line) => (
+              <GridRow
+                key={line.line}
+                tone={
+                  line.status === "problem"
+                    ? "danger"
+                    : line.status === "check"
+                      ? "warn"
+                      : line.status === "gap"
+                        ? "accent"
+                        : undefined
+                }
+              >
+                <Td muted>
+                  <Num muted>{line.line}</Num>
+                </Td>
+                <Td wrap>{itemName(line)}</Td>
+                <Td align="right">
+                  <Num>
+                    {decimal(line.quantity, { min: 0 })} {line.unit ?? ""}
+                  </Num>
+                </Td>
+                <Td wrap>
+                  {(line.supplier_items ?? []).length === 0 ? (
+                    <span className="text-ink-4">no supplier row</span>
+                  ) : (
+                    (line.supplier_items ?? []).map((s, i) => (
+                      <span key={i} className="block text-[12px]">
+                        <span className="text-ink-2">{s.part ?? s.description.slice(0, 28)}</span>{" "}
+                        <span className="tnum">{amount(s.printed, line.supplier_currency)}</span>
+                        {s.role === "bundle" && <span className="text-ink-4"> (bundled)</span>}
+                      </span>
+                    ))
+                  )}
+                </Td>
+                <Td align="right">
+                  <Num>{decimal(line.supplier_each ?? null)}</Num>
+                </Td>
+                <Td align="right" wrap>
+                  <Num>{decimal(line.charge_each ?? null)}</Num>
+                  {line.charge_note && !line.charge_note.startsWith("+") && (
+                    <span className="block text-[10.5px] text-danger">{line.charge_note}</span>
+                  )}
+                </Td>
+                <Td align="right">
+                  <Num strong>{decimal(line.cost)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num>{decimal(line.landed)}</Num>
+                </Td>
+                <Td>{lineStatus(line.status)}</Td>
+              </GridRow>
+            ))}
+            <GridRow strong>
+              <Td />
+              <Td>Totals, for the quantities{t.charge ? ` · charge ${t.charge}` : ""}</Td>
+              <Td />
+              <Td />
+              <Td align="right">
+                <Num strong>{decimal(t.supplier_goods)}</Num>
+              </Td>
+              <Td align="right">
+                <Num strong>{decimal(t.charges_in_cost)}</Num>
+              </Td>
+              <Td align="right">
+                <Num strong>{decimal(t.goods_costed)}</Num>
+              </Td>
+              <Td align="right">
+                <Num strong>{decimal(fig.landed)}</Num>
+              </Td>
+              <Td />
+            </GridRow>
+          </Grid>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** What each line makes: on its landed cost as the quote is costed, and on
+ *  the supplier's price alone, before any charge we added. */
+function Margins({ check }: { check: Verification }) {
+  const fig = check.figures;
+  const cur = fig.currency;
+  const t = fig.build_up!;
+  return (
+    <>
+      <Band>Margin by line</Band>
+      <div className="no-bar overflow-x-auto">
+        <div className="min-w-[820px]">
+          <Grid columns="32px minmax(0,1fr) 92px 100px 92px 100px 76px 104px 84px">
+            <GridHead>
+              <Th>#</Th>
+              <Th>Item</Th>
+              <Th align="right">Sell {cur}</Th>
+              <Th align="right">Line total</Th>
+              <Th align="right">Margin / unit</Th>
+              <Th align="right">Line margin</Th>
+              <Th align="right">Margin %</Th>
+              <Th align="right">Before charges</Th>
+              <Th align="right">Before %</Th>
+            </GridHead>
+            {fig.lines.map((line) => (
+              <GridRow key={line.line}>
+                <Td muted>
+                  <Num muted>{line.line}</Num>
+                </Td>
+                <Td wrap>{itemName(line)}</Td>
+                <Td align="right">
+                  <Num>{decimal(line.rate)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num>{decimal(line.total)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num>{decimal(line.margin_each ?? null)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num strong>{decimal(line.margin_total ?? null)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num strong>{decimalPercent(line.margin_percent)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num>{decimal(line.before_charges_total ?? null)}</Num>
+                </Td>
+                <Td align="right">
+                  <Num>{decimalPercent(line.before_charges_percent ?? null)}</Num>
+                </Td>
+              </GridRow>
+            ))}
+            <GridRow strong>
+              <Td />
+              <Td>Quote</Td>
+              <Td />
+              <Td align="right">
+                <Num strong>{decimal(t.sale)}</Num>
+              </Td>
+              <Td />
+              <Td align="right">
+                <Num strong>{decimal(fig.margin)}</Num>
+              </Td>
+              <Td align="right">
+                <Num strong>{decimalPercent(fig.margin_percent)}</Num>
+              </Td>
+              <Td align="right">
+                <Num strong>{decimal(t.before_charges)}</Num>
+              </Td>
+              <Td align="right">
+                <Num strong>{decimalPercent(t.before_charges_percent)}</Num>
+              </Td>
+            </GridRow>
+          </Grid>
+        </div>
+      </div>
+    </>
+  );
+}
+
+const READ_STATUS: Record<string, { text: string; tone: "positive" | "warn" | "danger" | "neutral" }> = {
+  agrees: { text: "Agrees", tone: "positive" },
+  "read with tax": { text: "Tax taken out", tone: "warn" },
+  differs: { text: "Differs", tone: "danger" },
+  "not on the document": { text: "Not seen", tone: "neutral" },
+};
+
+/** Each supplier's document as read: our reading, the second reader's, and
+ *  the price the build-up used. */
+function ReadTwice({ check }: { check: Verification }) {
+  return (
+    <>
+      <Band>The supplier&rsquo;s quote, read twice</Band>
+      {(check.figures.documents ?? []).map((doc) => (
+        <div key={doc.supplier} className="border-b border-line last:border-0">
+          <p className="px-4 py-2 text-[12px] text-ink-2">
+            <span className="font-semibold text-ink">{doc.supplier}</span> ({doc.currency})
+            {doc.total ? ` · their total before tax ${amount(doc.total, doc.currency)}` : ""}
+            {doc.tax_in_reading ? ` · our reading had ${decimalPercent(doc.tax_in_reading)} tax in its prices` : ""}
+          </p>
+          <div className="no-bar overflow-x-auto">
+            <div className="min-w-[700px]">
+              <Grid columns="40px minmax(0,1fr) 60px 100px 110px 96px 104px">
+                <GridHead>
+                  <Th>Row</Th>
+                  <Th>Part / description</Th>
+                  <Th align="right">Qty</Th>
+                  <Th align="right">Our reading</Th>
+                  <Th align="right">Their document</Th>
+                  <Th align="right">Used</Th>
+                  <Th />
+                </GridHead>
+                {doc.rows.map((r) => (
+                  <GridRow key={r.row}>
+                    <Td muted>
+                      <Num muted>{r.row}</Num>
+                    </Td>
+                    <Td wrap>
+                      {r.part && <span className="mr-1.5 font-semibold">{r.part}</span>}
+                      <span className="text-ink-2">{r.description}</span>
+                    </Td>
+                    <Td align="right">
+                      <Num>{decimal(r.quantity, { min: 0 })}</Num>
+                    </Td>
+                    <Td align="right">
+                      <Num>{decimal(r.read)}</Num>
+                    </Td>
+                    <Td align="right">
+                      <Num>{decimal(r.seen)}</Num>
+                    </Td>
+                    <Td align="right">
+                      <Num strong>{decimal(r.printed)}</Num>
+                    </Td>
+                    <Td>
+                      {READ_STATUS[r.status] && (
+                        <Badge tone={READ_STATUS[r.status].tone}>{READ_STATUS[r.status].text}</Badge>
+                      )}
+                    </Td>
+                  </GridRow>
+                ))}
+              </Grid>
+            </div>
+          </div>
+          <p className="px-4 py-2 text-[11.5px] text-ink-4">
+            Charges on their document:{" "}
+            {doc.charges.length
+              ? doc.charges.map((c) => `${c.label} ${decimal(c.amount)}`).join(", ")
+              : doc.read_twice
+                ? "none"
+                : "not read"}
+            {Object.entries(doc.terms)
+              .filter(([, v]) => v)
+              .map(([k, v]) => ` · ${k[0].toUpperCase()}${k.slice(1)}: ${v}`)
+              .join("")}
+          </p>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** The line table of a check stored before the cost build-up. */
+function LegacyLines({ check }: { check: Verification }) {
+  const fig = check.figures;
+  const cur = fig.currency;
+  return (
+    <>
       <Band>Line by line</Band>
       <div className="no-bar overflow-x-auto">
         <div className="min-w-[760px]">
@@ -315,24 +639,11 @@ function Body({ check }: { check: Verification }) {
               <Th>Status</Th>
             </GridHead>
             {fig.lines.map((line) => (
-              <GridRow
-                key={line.line}
-                tone={
-                  line.status === "problem" ? "danger" : line.status === "check" ? "warn" : undefined
-                }
-              >
+              <GridRow key={line.line}>
                 <Td muted>
                   <Num muted>{line.line}</Num>
                 </Td>
-                <Td wrap>
-                  {line.part && !line.name.includes(line.part) && (
-                    <span className="mr-1.5 font-semibold">{line.part}</span>
-                  )}
-                  <span className="text-ink-2">{line.name}</span>
-                  {line.supplier && (
-                    <span className="block text-[11px] text-ink-4">from {line.supplier}</span>
-                  )}
-                </Td>
+                <Td wrap>{itemName(line)}</Td>
                 <Td align="right">
                   <Num>
                     {decimal(line.quantity, { min: 0 })} {line.unit ?? ""}
@@ -340,9 +651,7 @@ function Body({ check }: { check: Verification }) {
                 </Td>
                 <Td align="right">
                   <Num>
-                    {line.supplier_price !== null
-                      ? amount(line.supplier_price, line.supplier_currency)
-                      : "—"}
+                    {line.supplier_price ? amount(line.supplier_price, line.supplier_currency) : "—"}
                   </Num>
                 </Td>
                 <Td align="right">
@@ -357,36 +666,9 @@ function Body({ check }: { check: Verification }) {
                 <Td align="right">
                   <Num>{decimalPercent(line.margin_percent)}</Num>
                 </Td>
-                <Td>
-                  <span
-                    className={clsx(
-                      "text-[11.5px] font-semibold",
-                      line.status === "problem" && "text-danger",
-                      line.status === "check" && "text-warn",
-                      line.status === "ok" && "text-positive",
-                    )}
-                  >
-                    {line.status === "problem" ? "Mistake" : line.status === "check" ? "Check" : "OK"}
-                  </span>
-                </Td>
+                <Td>{lineStatus(line.status)}</Td>
               </GridRow>
             ))}
-            <GridRow strong>
-              <Td />
-              <Td>
-                Total incl. {fig.tax_label} · landed {amount(fig.landed, cur)} · margin{" "}
-                {decimalPercent(fig.margin_percent)}
-              </Td>
-              <Td />
-              <Td />
-              <Td />
-              <Td />
-              <Td align="right">
-                <Num strong>{decimal(fig.total)}</Num>
-              </Td>
-              <Td />
-              <Td />
-            </GridRow>
           </Grid>
         </div>
       </div>

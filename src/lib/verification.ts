@@ -6,9 +6,15 @@
  * `figures` and is only formatted, never worked out.
  */
 
-export type Verdict = "ok" | "check" | "problem";
-export type CheckStatus = "pass" | "warn" | "fail" | "skip";
-export type Severity = "error" | "warn" | "info";
+/**
+ * "gap" is a margin gap: nothing is miscalculated, but the margin shown is not
+ * the margin on what the supplier charges, and the cost sheet doesn't say why
+ * — a charge with no source, a line costed for items it doesn't name. The
+ * sender explains it before the quote goes.
+ */
+export type Verdict = "ok" | "check" | "gap" | "problem";
+export type CheckStatus = "pass" | "warn" | "gap" | "fail" | "skip";
+export type Severity = "error" | "gap" | "warn" | "info";
 
 export interface VerificationCheck {
   key: string;
@@ -26,6 +32,23 @@ export interface VerificationFinding {
   source: "system" | "ai";
 }
 
+export interface SupplierItem {
+  part: string | null;
+  description: string;
+  /** Their price for one, before tax, as printed, in their currency. */
+  printed: string;
+  /** The same, in the quote's currency, for one of the line's units. */
+  each: string;
+  basis: "document" | "less tax" | "as read";
+  /** own: the row the line was priced from; bundle: another the line covers. */
+  role: "own" | "bundle";
+}
+
+/**
+ * One line, as the check read it. Checks stored before the cost build-up
+ * (30 Nov 2026) carry only the older fields, so everything the build-up
+ * added is optional.
+ */
 export interface VerificationLine {
   line: number;
   part: string | null;
@@ -33,16 +56,64 @@ export interface VerificationLine {
   quantity: string;
   unit: string | null;
   supplier: string | null;
-  supplier_price: string | null;
-  supplier_quantity: string | null;
-  supplier_unit: string | null;
   supplier_currency: string | null;
+  supplier_items?: SupplierItem[];
+  /** The supplier's price for one of our units, every item it covers. */
+  supplier_each?: string | null;
+  /** Our cost less the supplier's price: the charge on top. */
+  charge_each?: string | null;
+  charge_note?: string;
   cost: string | null;
+  /** Landed cost for one unit. */
   landed: string | null;
   rate: string;
   total: string;
+  margin_each?: string | null;
+  margin_total?: string | null;
   margin_percent: string | null;
+  before_charges_percent?: string | null;
+  before_charges_total?: string | null;
   status: Verdict;
+  /** Older checks only. */
+  supplier_price?: string | null;
+}
+
+export interface BuildUpTotals {
+  sale: string;
+  supplier_goods: string | null;
+  charges_in_cost: string | null;
+  /** "AED 62.50 a unit", when the lines share a charge. */
+  charge: string | null;
+  goods_costed: string;
+  landed_other: string;
+  before_charges: string | null;
+  before_charges_percent: string | null;
+}
+
+export interface DocumentRow {
+  row: number;
+  part: string | null;
+  description: string;
+  quantity: string;
+  unit: string | null;
+  /** Their price for one as our reading stored it. */
+  read: string;
+  /** The price used: as printed, before tax. */
+  printed: string;
+  /** The second reader's figure, when it read one. */
+  seen: string | null;
+  status: "" | "agrees" | "read with tax" | "differs" | "not on the document";
+}
+
+export interface DocumentRead {
+  supplier: string;
+  currency: string;
+  tax_in_reading: string | null;
+  read_twice: boolean;
+  rows: DocumentRow[];
+  charges: { label: string; amount: string }[];
+  terms: Record<string, string>;
+  total: string | null;
 }
 
 export interface VerificationFigures {
@@ -60,6 +131,10 @@ export interface VerificationFigures {
   margin: string;
   margin_percent: string | null;
   suppliers: string[];
+  build_up?: BuildUpTotals;
+  /** The sender's answer to the margin gaps, given on sending. */
+  explanation?: { text: string; by: string | null; at: string | null };
+  documents?: DocumentRead[];
   lines: VerificationLine[];
 }
 
@@ -80,6 +155,8 @@ export interface Verification {
   /** The quote's figures are still the ones this check read. */
   current: boolean;
   errors: number;
+  /** Margin gaps; older checks have none. */
+  gaps?: number;
   warnings: number;
   sent_anyway_by: string | null;
   sent_anyway_at: string | null;
@@ -97,23 +174,29 @@ export interface VerificationState {
 export const VERDICT_TEXT: Record<Verdict, string> = {
   ok: "No problems found",
   check: "Check before approving",
+  gap: "Margin gap — explain before approving",
   problem: "Mistakes found",
 };
 
-export const VERDICT_TONE: Record<Verdict, "positive" | "warn" | "danger"> = {
+type Tone = "positive" | "warn" | "danger" | "neutral" | "second";
+
+export const VERDICT_TONE: Record<Verdict, Tone> = {
   ok: "positive",
   check: "warn",
+  gap: "second",
   problem: "danger",
 };
 
 export const SEVERITY_TEXT: Record<Severity, string> = {
   error: "Mistake",
+  gap: "Margin gap",
   warn: "To check",
   info: "Note",
 };
 
-export const SEVERITY_TONE: Record<Severity, "danger" | "warn" | "neutral"> = {
+export const SEVERITY_TONE: Record<Severity, Tone> = {
   error: "danger",
+  gap: "second",
   warn: "warn",
   info: "neutral",
 };
@@ -121,13 +204,15 @@ export const SEVERITY_TONE: Record<Severity, "danger" | "warn" | "neutral"> = {
 export const STATUS_TEXT: Record<CheckStatus, string> = {
   pass: "Passed",
   warn: "To check",
+  gap: "Margin gap",
   fail: "Mistake",
   skip: "Not checked",
 };
 
-export const STATUS_TONE: Record<CheckStatus, "positive" | "warn" | "danger" | "neutral"> = {
+export const STATUS_TONE: Record<CheckStatus, Tone> = {
   pass: "positive",
   warn: "warn",
+  gap: "second",
   fail: "danger",
   skip: "neutral",
 };
@@ -141,7 +226,7 @@ export function modelName(who: string | null | undefined): string | null {
   return `Claude ${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}`;
 }
 
-const ORDER: Record<Severity, number> = { error: 0, warn: 1, info: 2 };
+const ORDER: Record<Severity, number> = { error: 0, gap: 1, warn: 2, info: 3 };
 
 export function byWeight(findings: VerificationFinding[]): VerificationFinding[] {
   return [...findings].sort(
