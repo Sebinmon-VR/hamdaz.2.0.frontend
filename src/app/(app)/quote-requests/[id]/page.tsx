@@ -54,6 +54,12 @@ import { DeleteQuoteDialog } from "@/components/quotes/DeleteQuote";
 import { History } from "@/components/quotes/History";
 import { Discussion, QUOTE_ANCHOR, type CommentAnchor } from "@/components/quotes/Discussion";
 import { CostingReport } from "@/components/quotes/CostingReport";
+import {
+  useVerification,
+  VerificationBadge,
+  VerificationPanel,
+} from "@/components/quotes/Verification";
+import type { Verification } from "@/lib/verification";
 import { ReportParticulars } from "@/components/quotes/ReportParticulars";
 import { PriceTerms } from "@/components/quotes/PriceTerms";
 import { SummarySheet } from "@/components/quotes/sheet/SummarySheet";
@@ -120,6 +126,7 @@ type Tab =
   | "suppliers"
   | "quote"
   | "report"
+  | "check"
   | "summary"
   | "compliance"
   | "landed"
@@ -210,9 +217,16 @@ export default function QuoteRequestPage({
   const save = useAction(async (body: unknown) =>
     api.patch<QuoteRequestOut>(`/quote-requests/${id}`, body),
   );
-  const submit = useAction(async () =>
-    api.post<QuoteRequestOut>(`/quote-requests/${id}/submit`),
+  // Sent with `send_anyway` only after somebody has read the mistakes the
+  // check found and chosen to send it regardless; the server refuses
+  // otherwise, and the verification report says who chose to.
+  const submit = useAction(async (sendAnyway: boolean = false) =>
+    api.post<QuoteRequestOut>(`/quote-requests/${id}/submit`, { send_anyway: sendAnyway }),
   );
+  // The second check: our recalculation and a second model reading the
+  // supplier's documents. Run before every send; see `send` below.
+  const check = useVerification(data);
+  const [mistakes, setMistakes] = useState<Verification | null>(null);
   // Returns an explicit `true` rather than the call's own result. A 204 gives
   // back undefined and so does a failed action, so the result alone cannot tell
   // the two apart — and navigating away on a delete that did not happen is the
@@ -296,6 +310,30 @@ export default function QuoteRequestPage({
     }
     return next;
   }
+  /**
+   * Send for approval, checked first. The check is reused when the quote is
+   * unchanged since it ran, so pressing Send twice is not paid for twice.
+   * Mistakes stop it here with the list and a choice; anything less goes
+   * straight on. A check that cannot run does not stop a send — the server
+   * runs it again on the way through and decides.
+   */
+  async function send(anyway = false) {
+    if (!anyway) {
+      const state = await check.run.run();
+      const latest = state?.latest;
+      if (latest && latest.errors > 0) {
+        setMistakes(latest);
+        return;
+      }
+    }
+    const sent = await submit.run(anyway);
+    if (sent) {
+      setMistakes(null);
+      await mutate(sent, { revalidate: false });
+      void check.mutate();
+    }
+  }
+
   if (error) return <ErrorState error={error} onRetry={() => mutate()} />;
   if (isLoading && !data) return <PanelSkeleton lines={10} />;
   if (!data || !form || !bid) return null;
@@ -473,6 +511,20 @@ export default function QuoteRequestPage({
     // approver, and every quote goes to one — and the landed cost sheet is
     // where the freight, duty and charges behind its figures are typed.
     { value: "report", label: "Costing report" },
+    // The second check of the cost sheet against the supplier quotes. On
+    // every quote with lines: it is what runs before every send.
+    ...(data.items.length
+      ? ([
+          {
+            value: "check",
+            label: "Verification",
+            count:
+              (check.data?.latest?.current
+                ? check.data.latest.errors + check.data.latest.warnings
+                : 0) || undefined,
+          },
+        ] as const)
+      : []),
     { value: "landed", label: "Landed cost", count: lists.costLines.length || undefined },
     // On every quote too: it holds who the supplier is, and every approver
     // is deciding on an offer from somebody. A tender adds its bid summary.
@@ -525,13 +577,10 @@ export default function QuoteRequestPage({
                   variant="accent"
                   icon={Send}
                   disabled={Boolean(submitBlocked)}
-                  loading={submit.pending}
-                  onClick={async () => {
-                    const sent = await submit.run();
-                    if (sent) await mutate(sent, { revalidate: false });
-                  }}
+                  loading={submit.pending || check.run.pending}
+                  onClick={() => send()}
                 >
-                  Send for approval
+                  {check.run.pending ? "Checking…" : "Send for approval"}
                 </Button>
               </span>
             )}
@@ -684,6 +733,7 @@ export default function QuoteRequestPage({
             </Badge>
           </button>
         )}
+        <VerificationBadge check={check.data?.latest} onOpen={() => setTab("check")} />
         {!isBid && <WinChance quote={data} />}
         <div className="flex-1" />
         {/* The reason lives beside the control it explains. */}
@@ -1022,6 +1072,8 @@ export default function QuoteRequestPage({
         <CostingReport quote={data} unsaved={unsaved} />
       )}
 
+      {tab === "check" && <VerificationPanel quote={data} check={check} unsaved={unsaved} />}
+
       {tab === "summary" && isBid && (
         <SummarySheet
           quote={data}
@@ -1140,6 +1192,63 @@ export default function QuoteRequestPage({
           }
         }}
       />
+
+      {/* What the check found, before the quote goes. Mistakes only: a quote
+          with things to check goes straight on, and the approver reads them
+          in the report. */}
+      <Modal
+        open={mistakes !== null}
+        onClose={() => setMistakes(null)}
+        title={
+          mistakes
+            ? `The check found ${mistakes.errors} mistake${mistakes.errors === 1 ? "" : "s"}`
+            : "The check found mistakes"
+        }
+        description="Fix them and send again, or send it anyway. The approvers' report will say it was sent with these open."
+        footer={
+          <>
+            <Button
+              onClick={() => {
+                setMistakes(null);
+                setTab("check");
+              }}
+            >
+              Fix first
+            </Button>
+            <Button
+              variant="danger"
+              icon={Send}
+              loading={submit.pending}
+              onClick={() => send(true)}
+            >
+              Send anyway
+            </Button>
+          </>
+        }
+      >
+        <ul className="space-y-2">
+          {(mistakes?.findings ?? [])
+            .filter((f) => f.severity === "error")
+            .map((f, i) => (
+              <li key={i} className="text-[12.5px] leading-relaxed">
+                <span className="font-semibold text-danger">
+                  {f.line ? `Line ${f.line}: ` : ""}
+                  {f.title}
+                </span>
+                <span className="text-ink-2"> — {f.detail}</span>
+              </li>
+            ))}
+        </ul>
+        {mistakes && mistakes.warnings > 0 && (
+          <p className="mt-3 text-[12px] text-ink-3">
+            Also {mistakes.warnings} thing{mistakes.warnings === 1 ? "" : "s"} to check, on the
+            Verification tab.
+          </p>
+        )}
+        {submit.error && (
+          <p className="mt-3 text-[12px] text-danger">{submit.error}</p>
+        )}
+      </Modal>
 
       <DeleteQuoteDialog
         open={deleting}

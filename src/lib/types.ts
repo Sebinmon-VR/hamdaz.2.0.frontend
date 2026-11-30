@@ -1461,6 +1461,18 @@ export interface QuoteLineOut {
       Zoho's order (bought in AED on a quote in another currency); else null. */
   zoho_fx?: string | null;
   source_supplier_quote_id: string | null;
+  /** How many of this line's unit make one of the supplier's: 1 Rolls = 1000
+      Meter → "1000". Null when the line is in the supplier's own unit. */
+  units_per_supplier_unit?: string | null;
+  /** The supplier's row as they wrote it: their unit, how many they quoted,
+      their price for one (their currency), and that price in ours, unrounded
+      — what a units conversion divides to give the line's cost. Set whenever
+      the line pairs with a row; `supplier_unit_price` is withheld when the
+      units differ and no conversion is given. */
+  supplier_unit?: string | null;
+  supplier_quantity?: string | null;
+  supplier_pack_price?: string | null;
+  supplier_pack_cost?: string | null;
 }
 
 export interface QuoteLineIn {
@@ -1474,6 +1486,7 @@ export interface QuoteLineIn {
   discount?: number | string;
   cost_rate?: number | string | null;
   source_supplier_quote_id?: string | null;
+  units_per_supplier_unit?: string | null;
 }
 
 /**
@@ -1507,6 +1520,11 @@ export interface QuoteLineDraft {
   supplier_currency: string | null;
   zoho_fx: string | null;
   margin: string | null;
+  units_per_supplier_unit?: string | null;
+  supplier_unit?: string | null;
+  supplier_quantity?: string | null;
+  supplier_pack_price?: string | null;
+  supplier_pack_cost?: string | null;
 }
 
 /** Server line to editable row. */
@@ -1529,6 +1547,11 @@ export function toDraft(line: QuoteLineOut): QuoteLineDraft {
     supplier_currency: line.supplier_currency,
     zoho_fx: line.zoho_fx ?? null,
     margin: line.margin,
+    units_per_supplier_unit: line.units_per_supplier_unit ?? null,
+    supplier_unit: line.supplier_unit ?? null,
+    supplier_quantity: line.supplier_quantity ?? null,
+    supplier_pack_price: line.supplier_pack_price ?? null,
+    supplier_pack_cost: line.supplier_pack_cost ?? null,
   };
 }
 
@@ -1553,6 +1576,7 @@ export function toLineIn(line: QuoteLineDraft): QuoteLineIn {
     cost_rate:
       line.cost_rate === null || line.cost_rate.trim() === "" ? null : line.cost_rate.trim(),
     source_supplier_quote_id: line.source_supplier_quote_id,
+    units_per_supplier_unit: line.units_per_supplier_unit?.trim() || null,
   };
 }
 

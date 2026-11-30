@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { amount, isZero, sign } from "@/lib/format";
+import { amount, isZero, roundExact, sign } from "@/lib/format";
 import { EDITABLE_STATUSES, type QuoteStatus, type ReviewAction } from "@/lib/types";
 import { Badge, type Tone } from "@/components/ui/primitives";
 
@@ -128,7 +128,9 @@ export function Margin({
             : undefined
       }
     >
-      {amount(value, currency)}
+      {/* A profit is a total, read to the cent: with costs kept to eight
+          places it would otherwise print USD 4,461.17574. */}
+      {amount(roundExact(value, 2) ?? value, currency)}
     </span>
   );
 }

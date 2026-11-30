@@ -196,6 +196,7 @@ export function LineEditor({
         supplier_currency: null,
         zoho_fx: null,
         margin: null,
+        units_per_supplier_unit: null,
         id: null,
       },
     ]);
@@ -317,7 +318,7 @@ export function LineEditor({
     if (!unit || !theirs || !fx || !cost || isZero(cost)) return null;
     // Still the supplier's price, converted: to four places now, to the cent
     // on a line costed before that changed.
-    const stillTheirs = [4, 2].some((places) => {
+    const stillTheirs = [8, 4, 2].some((places) => {
       const converted = divideExact(unit, fx, places);
       const drift = converted === null ? null : subExact(converted, cost);
       return drift !== null && isZero(drift);
@@ -328,6 +329,37 @@ export function LineEditor({
     const landed = chargesTheirs === null ? null : sumExact([unit, chargesTheirs]);
     const sell = landed === null ? null : rateFromMargin(landed, percent, pricePlaces(theirs));
     return sell === null ? null : divideExact(sell, fx, pricePlaces(currency));
+  }
+
+  /**
+   * "1 Rolls = 1000 Meter": the line sells in another unit than the supplier
+   * prices in. Their price ÷ the conversion is the line's cost, to eight
+   * places — never worked out by hand. Norden's AED 32,830 a 1000 m roll was
+   * typed as USD 8.93 a meter and the landed cost came out USD 18.82 short
+   * (6000155748). Repriced at the quote's margin when it has one.
+   */
+  function convertUnits(line: QuoteLineDraft, text: string) {
+    const factor = text.trim();
+    const change: Partial<QuoteLineDraft> = { units_per_supplier_unit: factor || null };
+    const valid = /^\d*\.?\d+$/.test(factor) && !isZero(factor);
+    if (valid && line.supplier_pack_price) {
+      const unit = divideExact(line.supplier_pack_price, factor, 8);
+      // At Zoho's rate where the line is priced Zoho's way — the figure the
+      // server checks the cost against — else their price in ours ÷ factor.
+      const cost =
+        unit && line.zoho_fx
+          ? divideExact(unit, line.zoho_fx, 8)
+          : line.supplier_pack_cost
+            ? divideExact(line.supplier_pack_cost, factor, 8)
+            : null;
+      if (unit) change.supplier_unit_price = unit;
+      if (cost) change.cost_rate = cost;
+      if (cost && mode === "percent" && targetMargin?.trim()) {
+        const rate = priceAtMargin({ ...line, ...change }, targetMargin);
+        if (rate) change.rate = rate;
+      }
+    }
+    patch(line.key, change);
   }
 
   /** Every costed line at one margin: the one number that prices the quote. */
@@ -357,7 +389,7 @@ export function LineEditor({
     perLine && landedTotal
       ? `Landed cost ${amount(landedTotal, currency)} in all. Each line carries the costs set against it on the Landed cost tab — per unit where marked — and a share of the bid's own, in proportion to what it cost.`
       : landedTotal && costTotal && landedUplift && landedUplift !== "1"
-        ? `Landed cost ${amount(landedTotal, currency)} ÷ cost of goods ${amount(costTotal, currency)} = ${decimal(landedUplift, { min: 0 })}. Each line carries that share of the freight, insurance, duty and bank charges on the Landed cost tab.`
+        ? `Landed cost ${amount(roundExact(landedTotal, 2) ?? landedTotal, currency)} ÷ cost of goods ${amount(roundExact(costTotal, 2) ?? costTotal, currency)} = ${decimal(landedUplift, { min: 0 })}. Each line carries that share of the freight, insurance, duty and bank charges on the Landed cost tab.`
         : null;
   const withLanded = landedNote !== null;
 
@@ -523,6 +555,7 @@ export function LineEditor({
                     onMarginBlur={() => setTyping(null)}
                     onToggle={() => setExpanded(expanded === line.key ? null : line.key)}
                     onPatch={(change) => patch(line.key, change)}
+                    onConvert={(text) => convertUnits(line, text)}
                     onRemove={() => remove(line.key)}
                     onMove={(by) => move(line.key, by)}
                     onComment={onComment ? () => onComment(line) : undefined}
@@ -631,6 +664,7 @@ function SheetRow({
   onMarginBlur,
   onToggle,
   onPatch,
+  onConvert,
   onRemove,
   onMove,
   onComment,
@@ -654,6 +688,7 @@ function SheetRow({
   onMarginBlur: () => void;
   onToggle: () => void;
   onPatch: (change: Partial<QuoteLineDraft>) => void;
+  onConvert: (text: string) => void;
   onRemove: () => void;
   onMove: (by: number) => void;
   onComment?: () => void;
@@ -667,6 +702,14 @@ function SheetRow({
   const calculated = preview ?? { line_total: line.line_total, margin: line.margin };
   const belowCost = sign(calculated.margin) < 0;
   const meta = [line.brand, line.item_code].filter(Boolean).join(" · ");
+  // The supplier prices in another kind of unit (a roll, against meters) and
+  // no conversion is set: the server withholds their price, so the cost on
+  // the line was worked out by hand and nothing checks it.
+  const factor = line.units_per_supplier_unit?.trim() ?? "";
+  const unitsPending = Boolean(line.supplier_unit) && !line.supplier_unit_price && !factor;
+  const theirUnit = line.supplier_unit?.trim() || "unit";
+  const ourUnit = line.unit?.trim() || "units";
+  const suggested = lengthPerPack(line);
 
   // Two figures that are worked out rather than stored can still be typed
   // into: typing goes back through the same arithmetic to the input it came
@@ -733,6 +776,16 @@ function SheetRow({
               <span className="shrink-0 text-[11px] text-ink-4">
                 −{decimal(line.discount, { min: 0 })}%
               </span>
+            )}
+            {unitsPending && (
+              <button type="button" onClick={onToggle} className="shrink-0">
+                <Badge
+                  tone="warn"
+                  title={`The supplier prices per ${theirUnit}, this line is in ${ourUnit}. Open the line and set how many ${ourUnit} make one ${theirUnit}: the cost then comes from their price.`}
+                >
+                  Priced per {theirUnit}
+                </Badge>
+              </button>
             )}
           </span>
         </td>
@@ -897,6 +950,54 @@ function SheetRow({
                     onChange={(e) => onPatch({ discount: e.target.value })}
                   />
                 </Field>
+                {line.supplier_unit && (
+                  <Field
+                    label="Supplier's unit"
+                    className="sm:col-span-2"
+                    error={
+                      unitsPending
+                        ? `They price per ${theirUnit}, this line is in ${ourUnit}. Set the conversion so the cost comes from their price.`
+                        : null
+                    }
+                    hint={
+                      <>
+                        They quoted {quantity(line.supplier_quantity ?? "")} {theirUnit} at{" "}
+                        {line.supplier_currency ?? ""} {cents(line.supplier_pack_price)} each.
+                        {factor && !isZero(factor) && (
+                          <>
+                            {" "}This line is{" "}
+                            {quantity(divideExact(line.quantity || "0", factor, 4) ?? "")} {theirUnit}.
+                          </>
+                        )}
+                        {suggested && editable && suggested !== factor && (
+                          <>
+                            {" "}
+                            <button
+                              type="button"
+                              className="font-medium text-accent underline-offset-2 hover:underline"
+                              onClick={() => onConvert(suggested)}
+                            >
+                              Use {decimal(suggested, { min: 0 })} (from the description)
+                            </button>
+                          </>
+                        )}
+                      </>
+                    }
+                  >
+                    <span className="flex items-center gap-2 text-[12.5px] text-ink-3">
+                      <span className="shrink-0">1 {theirUnit} =</span>
+                      <Input
+                        value={factor}
+                        disabled={!editable}
+                        inputMode="decimal"
+                        className="tnum w-28 text-right"
+                        placeholder={suggested ?? "1"}
+                        onChange={(e) => onConvert(e.target.value)}
+                      />
+                      <span className="shrink-0">{ourUnit}</span>
+                    </span>
+                  </Field>
+                )}
                 <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
                   {editable && (
                     <>
@@ -981,6 +1082,23 @@ function SheetRow({
       )}
     </>
   );
+}
+
+/**
+ * The length of one pack, read from the line's own words — "(Roll Length :
+ * 1000m)", "1000m/roll" — when the line sells a length. A suggestion only:
+ * it is shown, and used when clicked.
+ */
+function lengthPerPack(line: QuoteLineDraft): string | null {
+  if (!/^(m|mtrs?|meters?|metres?|lm|rm|rmt)$/i.test(line.unit?.trim() ?? "")) return null;
+  const words = `${line.name} ${line.description ?? ""}`;
+  const found =
+    /length\s*[:=-]?\s*(\d[\d,]*(?:\.\d+)?)\s*(?:m|mtrs?|meters?|metres?)\b/i.exec(words) ??
+    /(\d[\d,]*(?:\.\d+)?)\s*(?:m|mtrs?|meters?|metres?)\s*(?:\/|per|a)\s*(?:roll|reel|drum|coil|spool)/i.exec(
+      words,
+    );
+  const value = found?.[1]?.replace(/,/g, "");
+  return value && !isZero(value) ? value : null;
 }
 
 /**
