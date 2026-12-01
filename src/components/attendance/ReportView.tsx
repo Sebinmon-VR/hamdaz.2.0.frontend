@@ -22,7 +22,7 @@ import { MarkCell } from "@/components/attendance/MarkCell";
 interface Summary {
   id: string;
   name: string;
-  email: string;
+  email: string | null;
   days: number;
   onTime: number;
   late: number;
@@ -90,7 +90,7 @@ export function ReportView({ teamId }: { teamId: string | null }) {
         (r) =>
           !q ||
           r.person.name.toLowerCase().includes(q) ||
-          r.person.email.toLowerCase().includes(q) ||
+          (r.person.email ?? "").toLowerCase().includes(q) ||
           r.site_name.toLowerCase().includes(q),
       ),
     [report.data, q],
@@ -146,7 +146,7 @@ export function ReportView({ teamId }: { teamId: string | null }) {
                 <tr key={p.id}>
                   <td className={TD}>
                     <span className="block font-medium text-ink">{p.name}</span>
-                    <span className="block text-[11.5px] text-ink-4">{p.email}</span>
+                    <span className="block text-[11.5px] text-ink-4">{p.email ?? "No Microsoft account"}</span>
                   </td>
                   <td className={clsx(TD, "tnum text-right")}>{p.days}</td>
                   <td className={clsx(TD, "tnum text-right text-positive")}>{p.onTime}</td>

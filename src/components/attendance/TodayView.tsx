@@ -81,7 +81,7 @@ export function TodayView({ teamId }: { teamId: string | null }) {
                 <tr key={`${r.schedule_id ?? r.check_in?.id}-${r.person.id}`} className="align-top">
                   <td className={TD}>
                     <span className="block font-medium text-ink">{r.person.name}</span>
-                    <span className="block text-[11.5px] text-ink-4">{r.person.email}</span>
+                    <span className="block text-[11.5px] text-ink-4">{r.person.email ?? "No Microsoft account"}</span>
                   </td>
                   <td className={clsx(TD, "text-ink-2")}>{r.site_name}</td>
                   <td className={clsx(TD, "tnum whitespace-nowrap text-ink-3")}>{r.times_label}</td>

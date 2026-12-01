@@ -29,9 +29,32 @@ export interface AttendanceTeams {
 }
 
 export interface PersonRef {
+  /** The user's id, or the attendance-only person's. */
   id: string;
   name: string;
-  email: string;
+  /** Null for someone without a Microsoft account. */
+  email: string | null;
+  /** user: an ERP account. person: added on the team page, no account. */
+  kind?: "user" | "person";
+}
+
+/**
+ * GET /attendance/people: a team's people without an account, and its
+ * members' WhatsApp numbers. Everyone here has a personal check-in link that
+ * needs no sign-in; a WhatsApp number means the links go on WhatsApp.
+ */
+export interface AttPerson {
+  id: string;
+  kind: "person" | "user";
+  user_id: string | null;
+  team_id: string | null;
+  name: string;
+  whatsapp: string | null;
+  is_active: boolean;
+  link_url: string;
+  /** When a phone first used the link; marks from other phones are flagged. */
+  first_phone_at: string | null;
+  schedules: number;
 }
 
 export interface Site {
@@ -71,6 +94,8 @@ export interface Schedule {
   id: string;
   team_id: string;
   person: PersonRef;
+  user_id?: string | null;
+  person_id?: string | null;
   never_signed_in: boolean;
   site_id: string;
   site_name: string;
