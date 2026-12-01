@@ -4,15 +4,17 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { Globe } from "lucide-react";
+import { BellRing, Globe } from "lucide-react";
 import { withQuery } from "@/lib/api";
 import { dateTime, relative } from "@/lib/format";
 import { useDebounced } from "@/lib/hooks";
-import type { WebsiteEnquiryPage, WebsiteEnquiryStatus } from "@/lib/types";
+import type { WebsiteEnquiryPage, WebsiteEnquirySettingsOut, WebsiteEnquiryStatus } from "@/lib/types";
 import { PageHead, Panel } from "@/components/ui/primitives";
 import { PillRail, SearchInput } from "@/components/ui/controls";
 import { Empty, ErrorState, RowsSkeleton } from "@/components/ui/feedback";
 import { STATUSES, StatusBadge } from "@/components/website/badges";
+import { SETTINGS_KEY, WhoIsTold } from "@/components/website/WhoIsTold";
+import { Btn } from "@/components/payroll/ui";
 
 type Filter = WebsiteEnquiryStatus | "all";
 
@@ -28,7 +30,10 @@ export default function WebsiteEnquiriesPage() {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
+  const [telling, setTelling] = useState(false);
   const q = useDebounced(search.trim());
+  const told = useSWR<WebsiteEnquirySettingsOut>(SETTINGS_KEY);
+  const toldCount = told.data?.recipient_ids.length;
 
   const key = withQuery("/website-enquiries", {
     status: filter === "all" ? undefined : filter,
@@ -47,6 +52,18 @@ export default function WebsiteEnquiriesPage() {
         title="Website enquiries"
         count={total}
         lead="Messages from the contact form on hamdaz.com. Take one on, then move it along."
+        actions={
+          <Btn icon={BellRing} onClick={() => setTelling(true)} className={toldCount === 0 ? "text-warn!" : undefined}>
+            Who&apos;s told{toldCount === undefined ? "" : toldCount === 0 ? " · nobody" : ` · ${toldCount}`}
+          </Btn>
+        }
+      />
+      <WhoIsTold
+        open={telling}
+        onClose={() => {
+          setTelling(false);
+          told.mutate();
+        }}
       />
 
       <div className="flex flex-wrap items-center gap-3">

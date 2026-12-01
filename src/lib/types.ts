@@ -5246,3 +5246,29 @@ export interface WebsiteEnquiryUpdateIn {
   assigned_to_id?: string | null;
   notes?: string | null;
 }
+
+/** Somebody who can be picked to be told about a new enquiry. */
+export interface WebsiteRecipientOut extends WebsitePersonOut {
+  /** Can open this page, so the link in the message works for them. */
+  can_open: boolean;
+}
+
+/** Who is told when an enquiry comes in, and how (set on the enquiries page). */
+export interface WebsiteEnquirySettingsOut {
+  recipient_ids: string[];
+  by_email: boolean;
+  by_teams: boolean;
+  /** The IT Support mailbox the mail goes from; the same account messages in Teams. */
+  sender: string;
+  can_edit: boolean;
+  updated_at: string | null;
+  updated_by: string | null;
+  /** Every active user, to pick from. */
+  people: WebsiteRecipientOut[];
+}
+
+export interface WebsiteEnquirySettingsIn {
+  recipient_ids: string[];
+  by_email: boolean;
+  by_teams: boolean;
+}
