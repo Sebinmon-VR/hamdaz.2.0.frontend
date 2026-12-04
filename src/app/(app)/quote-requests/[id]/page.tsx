@@ -64,6 +64,7 @@ import { ReportParticulars } from "@/components/quotes/ReportParticulars";
 import { PriceTerms } from "@/components/quotes/PriceTerms";
 import { SummarySheet } from "@/components/quotes/sheet/SummarySheet";
 import { ComplianceSheet } from "@/components/quotes/sheet/ComplianceSheet";
+import { QuoteAgent } from "@/components/quotes/QuoteAgent";
 import { LandedCostSheet } from "@/components/quotes/sheet/LandedCostSheet";
 import { CostingSheet } from "@/components/quotes/sheet/CostingSheet";
 import { PortalSheet } from "@/components/quotes/sheet/PortalSheet";
@@ -778,6 +779,11 @@ export default function QuoteRequestPage({
 
       <Facts data={data} currency={currency} />
       </Panel>
+
+      {/* The agent: takes no room on the page. A button while the quote has no
+          lines, a round icon after. Everything it changes goes through the
+          inputs and the Save on this page. */}
+      <QuoteAgent quote={data} editable={editable} onChanged={(next) => mutate(next, { revalidate: false })} />
 
       {/* ── the numbers: the four terms behind the price, with this quote's
           figures in them. Cost, selling price, gross profit, gross margin —

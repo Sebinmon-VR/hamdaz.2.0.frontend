@@ -48,6 +48,7 @@ import {
   ScanSearch,
   Settings,
   ShieldCheck,
+  Sparkles,
   Sliders,
   Star,
   Tag,
@@ -263,6 +264,7 @@ export function buildNav(session: Session): Nav {
       // The parts that run without anybody asking.
       { label: "IT Support agent", href: "/admin/it-support", icon: Bot, match: "/admin/it-support", sub: "Automations" },
       { label: "Mail watch", href: "/admin/mail-watch", icon: MailSearch, match: "/admin/mail-watch", sub: "Automations" },
+      { label: "Quote agent", href: "/admin/quote-agent", icon: Sparkles, match: "/admin/quote-agent", sub: "Automations" },
       { label: "Follow-ups", href: "/admin/followups", icon: AlarmClock, match: "/admin/followups", sub: "Automations" },
       { label: "Status reminders", href: "/admin/reminders", icon: CalendarClock, match: "/admin/reminders", sub: "Automations" },
       { label: "BCD checks", href: "/admin/bcd", icon: CalendarClock, match: "/admin/bcd", sub: "Automations" },
@@ -350,6 +352,7 @@ const STATIC_LABELS: Record<string, string> = {
   "/admin/console": "System",
   "/admin/mirror": "Proposals sync",
   "/admin/mail-watch": "Mail watch",
+  "/admin/quote-agent": "Quote agent",
   "/admin/it-support": "IT Support agent",
   "/admin/permissions": "Who may do what",
   "/notifications": "Notifications",
