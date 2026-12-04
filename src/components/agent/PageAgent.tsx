@@ -21,6 +21,7 @@ import useSWR from "swr";
 import { ArrowRight, Check, Loader2, Lock, Maximize2, Minimize2, Send, Undo2, X } from "lucide-react";
 import { DEFAULT_AVATAR } from "@/lib/agents";
 import { AgentAvatar } from "@/components/agents/AgentAvatar";
+import { AgentHello, helloFor, mayHello } from "@/components/agent/AgentHello";
 import { api, ApiError } from "@/lib/api";
 import { buildNav, navItems } from "@/lib/nav";
 import { pageName, pageText, pressable, pressables } from "@/lib/screen";
@@ -73,6 +74,7 @@ export function PageAgent() {
   const [bubble, setBubble] = useState<{ x: number; y: number; text: string } | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 400, h: 560 });
   const [guide, setGuide] = useState<Guide | null>(null);
+  const [hello, setHello] = useState<string | null>(null);
   const guideGoal = useRef<string | null>(null);
   const guideDone = useRef<string[]>([]);
   const ring = useRef<HTMLDivElement>(null);
@@ -89,6 +91,17 @@ export function PageAgent() {
   const title = mounted ? pageName() : "";
 
   useEffect(() => setMounted(true), []);
+  // Hello, once per page per visit, a moment after the page has drawn.
+  const shown = mounted && !QUOTE_PAGE.test(pathname) && !!(sw?.enabled && sw.ai_enabled);
+  useEffect(() => {
+    setHello(null);
+    if (!shown) return;
+    const t = setTimeout(() => {
+      if (document.querySelector('[role="dialog"]')) return;
+      if (mayHello(pathname)) setHello(helloFor(pathname, pageName()));
+    }, 1600);
+    return () => clearTimeout(t);
+  }, [pathname, shown]);
   useEffect(() => { chatRef.current = chat; }, [chat]);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [chat, panel, thinking]);
   // One conversation per person across pages, kept in this browser, so "it" and "that" still mean something after a reload.
@@ -303,7 +316,7 @@ export function PageAgent() {
       )}
       <button type="button" aria-label={panel ? "Close the agent" : "Ask the agent"} title="Ask the agent" onClick={() => (busy ? null : setPanel((p) => !p))}
         className="fixed bottom-3 right-4 z-[65] grid size-[64px] place-items-center transition hover:scale-105" style={{ filter: "drop-shadow(0 6px 14px rgba(0,0,0,.35))" }}>
-        <AgentAvatar spec={LOOK} size={60} mood={busy || thinking ? "active" : "idle"} title="The agent" />
+        <AgentAvatar spec={LOOK} size={60} mood={busy || thinking || hello ? "active" : "idle"} title="The agent" />
         {(busy || thinking) && <span className="absolute -left-0.5 top-0 grid size-5 place-items-center rounded-full bg-panel ring-1 ring-line"><Loader2 className="size-3 animate-spin text-ink-3" /></span>}
         {panel && !busy && <span className="absolute -left-0.5 top-0 grid size-5 place-items-center rounded-full bg-panel ring-1 ring-line"><X className="size-3 text-ink-3" /></span>}
       </button>
@@ -386,6 +399,9 @@ export function PageAgent() {
           </>
         );
       })()}
+      {hello && !panel && !busy && !guide && (
+        <AgentHello text={hello} onOpen={() => { setHello(null); setPanel(true); setTimeout(() => box.current?.focus(), 60); }} onClose={() => setHello(null)} />
+      )}
       {bubble && (
         <div className="fixed z-[66] w-[280px] rounded-xl bg-panel px-3 py-2 text-[12px] leading-snug shadow-[var(--shadow-float)] ring-1 ring-line-strong" style={{ left: bubble.x, top: bubble.y }}>
           <b style={{ color: COLOR }}>Agent</b> {bubble.text}

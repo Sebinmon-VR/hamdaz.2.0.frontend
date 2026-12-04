@@ -25,6 +25,7 @@ import clsx from "clsx";
 import { ArrowRight, Check, Loader2, Maximize2, Minimize2, Paperclip, Send, TriangleAlert, Undo2, Upload, X } from "lucide-react";
 import { DEFAULT_AVATAR } from "@/lib/agents";
 import { AgentAvatar } from "@/components/agents/AgentAvatar";
+import { AgentHello, mayHello } from "@/components/agent/AgentHello";
 import { Button } from "@/components/ui/controls";
 import { api, ApiError } from "@/lib/api";
 import type { AnalysisOffer, QuoteAgentSettingsOut, QuoteRequestOut, SupplierQuoteRow } from "@/lib/types";
@@ -440,6 +441,7 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [thinking, setThinking] = useState(false);
+  const [hello, setHello] = useState<string | null>(null);
   // The chat's size: dragged from its top-left corner, up to half the screen. Remembered in this browser.
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 400, h: 560 });
   const loaded = useRef<string | null>(null);
@@ -498,6 +500,15 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
 
   const cur = quote.currency || "AED";
   const hasLines = (quote.items ?? []).length > 0;
+  useEffect(() => {
+    if (!mounted || !hasLines || switchState?.enabled !== true) return;
+    const t = setTimeout(() => {
+      if (!mayHello(`quote:${quote.id}`)) return;
+      const n = headsUp(live.current, notes.current).length;
+      setHello(n ? `${n} thing${n === 1 ? "" : "s"} to look at on this quote. Want me to go through them?` : "Ask me anything about this quote, or tell me what to change.");
+    }, 1600);
+    return () => clearTimeout(t);
+  }, [mounted, hasLines, quote.id, switchState?.enabled]); // eslint-disable-line react-hooks/exhaustive-deps
   const sleep = async (ms: number) => {
     if (ctl.current.skip) { await sleepReal(40); return; }
     while (ctl.current.paused && !ctl.current.skip) await sleepReal(100);
@@ -909,11 +920,14 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
           )}
           <button type="button" aria-label={panel ? "Close the agent" : "Ask the agent"} title="Ask the agent" onClick={() => (busy ? null : panel ? setPanel(false) : openPanel())}
             className="fixed bottom-3 right-4 z-[65] grid size-[64px] place-items-center transition hover:scale-105" style={{ filter: "drop-shadow(0 6px 14px rgba(0,0,0,.35))" }}>
-            <AgentAvatar spec={DEFAULT_AVATAR} size={60} mood={busy ? "active" : "idle"} title="The agent" />
+            <AgentAvatar spec={DEFAULT_AVATAR} size={60} mood={busy || hello ? "active" : "idle"} title="The agent" />
             {busy && <span className="absolute -left-0.5 top-0 grid size-5 place-items-center rounded-full bg-panel ring-1 ring-line"><Loader2 className="size-3 animate-spin text-ink-3" /></span>}
             {panel && !busy && <span className="absolute -left-0.5 top-0 grid size-5 place-items-center rounded-full bg-panel ring-1 ring-line"><X className="size-3 text-ink-3" /></span>}
             {!panel && !busy && hasLines && (() => { const n = headsUp(quote, notes.current).length; return n > 0 ? <span className="absolute -right-0.5 -top-0.5 grid size-5 place-items-center rounded-full bg-[#f2694f] text-[10.5px] font-bold text-[#0a0a0e] ring-2 ring-app">{n}</span> : null; })()}
           </button>
+          {hello && !panel && !busy && (
+            <AgentHello text={hello} onOpen={() => { setHello(null); openPanel(); }} onClose={() => setHello(null)} />
+          )}
           {panel && (
             <div style={{ width: `min(${size.w}px, calc(100vw - 40px))`, height: `min(${size.h}px, calc(100vh - 110px))` }}
               className="fixed bottom-[84px] right-5 z-[64] flex flex-col overflow-hidden rounded-[16px] bg-panel shadow-[var(--shadow-float)] ring-1 ring-line">
