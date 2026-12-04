@@ -18,11 +18,11 @@
  * A super admin switches it off for everyone on the admin page "Quote agent". It shows only while that switch reads
  * on, so a switch that cannot be read (an older backend, an error) keeps it hidden. Open pages follow within a minute.
  */
-import { useEffect, useRef, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import useSWR from "swr";
 import clsx from "clsx";
-import { ArrowRight, Check, Loader2, Paperclip, Send, Sparkles, TriangleAlert, Undo2, Upload, X } from "lucide-react";
+import { ArrowRight, Check, Loader2, Maximize2, Minimize2, Paperclip, Send, Sparkles, TriangleAlert, Undo2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/controls";
 import { api, ApiError } from "@/lib/api";
 import type { AnalysisOffer, QuoteAgentSettingsOut, QuoteRequestOut, SupplierQuoteRow } from "@/lib/types";
@@ -120,8 +120,12 @@ type Act =
   | { k: "details"; label: "Delivery terms" | "Valid until"; v: string }
   | { k: "addCost"; stage: Where; label: string; amount: number; basis: string }
   | { k: "removeCost"; label: string; stage: Where; amount: number }
+  | { k: "editCost"; label: string; amount: number }
+  | { k: "runCheck" }
   | { k: "pointSend" };
-const actAgent = (a: Act): Agent => (a.k === "margin" ? "pricing" : a.k === "details" || a.k === "pointSend" ? "checker" : "costing");
+const actAgent = (a: Act): Agent => (a.k === "margin" ? "pricing" : a.k === "details" || a.k === "pointSend" || a.k === "runCheck" ? "checker" : "costing");
+/** Saved with the page's Save; the others only point, or start something of their own. */
+const saves = (acts: Act[]) => acts.some((a) => a.k !== "pointSend" && a.k !== "runCheck");
 function actSay(a: Act, cur: string): string {
   switch (a.k) {
     case "margin": return `sets the margin to ${a.v}%`;
@@ -129,6 +133,8 @@ function actSay(a: Act, cur: string): string {
     case "details": return a.label === "Valid until" ? (a.v ? `makes it valid until ${nice(new Date(a.v))}` : "clears Valid until") : `puts "${a.v}" in the delivery terms`;
     case "addCost": return `adds ${a.label}, ${cur} ${fmt(a.amount)}, as a cost ${a.stage === "origin" ? "before" : "after"} arrival`;
     case "removeCost": return `removes ${a.label}`;
+    case "editCost": return `sets ${a.label} to ${cur} ${fmt(a.amount)}`;
+    case "runCheck": return "runs the verification check";
     case "pointSend": return "points at Send for approval";
   }
 }
@@ -176,6 +182,36 @@ function deliveryText(raw: string): string {
   if (!t) return "";
   if (/^\d/.test(t) && /weeks?|days?/.test(t) && !/from|after/.test(t)) return `${t} from PO`;
   return cap(t);
+}
+
+/** POST /quote-requests/{id}/agent-chat: the model's reply and the changes it asks for, already checked server-side. */
+interface AgentActionOut { kind: string; value?: number | string | null; label?: string | null; amount?: number | null; stage?: string | null }
+interface AgentChatOut { reply: string; actions: AgentActionOut[]; who?: string | null }
+function toActs(list: AgentActionOut[], q: QuoteRequestOut): Act[] {
+  const out: Act[] = [], f = figures(q);
+  for (const a of list) {
+    const v = n2(a.value), label = (a.label ?? "").trim();
+    switch (a.kind) {
+      case "margin": out.push({ k: "margin", v }); break;
+      case "selling_price": if (v > f.landed && f.landed > 0) out.push({ k: "margin", v: Math.round((1 - f.landed / v) * 10000) / 100 }); break;
+      case "freight": out.push({ k: "field", label: "Freight charges", v: String(v) }); break;
+      case "documentation": out.push({ k: "field", label: "Documentation charges", v: String(v) }); break;
+      case "duty_rate": out.push({ k: "field", label: "Duty charges", v: "" }, { k: "field", label: "Duty rate", v: String(v) }); break;
+      case "duty_amount": out.push({ k: "field", label: "Duty charges", v: a.value == null ? "" : String(v) }); break;
+      case "add_cost": if (label) out.push({ k: "addCost", stage: a.stage === "origin" ? "origin" : "destination", label, amount: n2(a.amount), basis: "Added by the agent" }); break;
+      case "edit_cost": if (label) out.push({ k: "editCost", label, amount: n2(a.amount) }); break;
+      case "remove_cost": {
+        const row = (q.cost_lines ?? []).find((c) => (c.label ?? "").toLowerCase() === label.toLowerCase());
+        if (label) out.push({ k: "removeCost", label: row?.label ?? label, stage: (row?.stage as Where) ?? "destination", amount: n2(row?.amount_base) });
+        break;
+      }
+      case "delivery_terms": if (typeof a.value === "string" && a.value.trim()) out.push({ k: "details", label: "Delivery terms", v: a.value.trim() }); break;
+      case "valid_until": if (typeof a.value === "string") out.push({ k: "details", label: "Valid until", v: a.value }); break;
+      case "run_check": out.push({ k: "runCheck" }); break;
+      case "point_send": out.push({ k: "pointSend" }); break;
+    }
+  }
+  return out;
 }
 
 type Pending = { kind: "freight" } | { kind: "duty" } | { kind: "cost"; label: string; stage: Where } | null;
@@ -369,7 +405,9 @@ const buttonWith = (text: string) => [...document.querySelectorAll<HTMLButtonEle
 const buttonLabelled = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.getAttribute("aria-label") === label) ?? null;
 const saveButton = () => document.querySelector<HTMLElement>('button[aria-label="Save changes"]');
 const costLabels = () => [...document.querySelectorAll<HTMLInputElement>('input[placeholder="What the cost is"]')];
-const rowOf = (el: HTMLElement | null) => { let n = el?.parentElement ?? null; while (n && !n.querySelector('input[placeholder="0.00"]')) n = n.parentElement; return n; };
+const rowOf = (el: HTMLElement | null) => { let n = el?.parentElement ?? null; for (let d = 0; n && d < 6 && !n.querySelector('input[placeholder="0.00"]'); d++) n = n.parentElement; return n?.querySelector('input[placeholder="0.00"]') ? n : null; };
+const costLabelInput = (label: string) => [...document.querySelectorAll<HTMLInputElement>("input")].find((i) => i.value.trim().toLowerCase() === label.trim().toLowerCase()) ?? null;
+const SIZE_KEY = "quote-agent:size";
 
 interface Msg { me?: boolean; agent?: Agent; text: string; why?: string; warn?: boolean }
 interface Cur { x: number; y: number; on: boolean; clk: number; dur: number }
@@ -399,6 +437,11 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
   const [chat, setChat] = useState<CMsg[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  // The chat's size: dragged from its top-left corner, up to half the screen. Remembered in this browser.
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: 400, h: 560 });
+  const loaded = useRef<string | null>(null);
+  const restored = useRef(false);
   // The admin switch. Read again every minute and on focus, so switching it off reaches open pages.
   const { data: switchState } = useSWR<QuoteAgentSettingsOut>("/quote-requests/agent-settings", { refreshInterval: 60_000, revalidateOnFocus: true, shouldRetryOnError: false });
   const live = useRef(quote);
@@ -418,10 +461,38 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
   useEffect(() => setMounted(true), []);
   useEffect(() => { live.current = quote; }, [quote]);
   useEffect(() => { chatRef.current = chat; }, [chat]);
+  // The conversation and what was noted in it, kept per quote in this browser, so a reload picks up where it was.
+  const historyKey = `quote-agent:chat:${quote.id}`;
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(historyKey) ?? "null") as { chat?: CMsg[]; notes?: string[] } | null;
+      if (saved?.chat?.length) { setChat(saved.chat); restored.current = true; }
+      if (saved?.notes?.length) notes.current = saved.notes;
+    } catch { /* nothing kept, or not readable: start fresh */ }
+    loaded.current = historyKey;
+  }, [historyKey]);
+  useEffect(() => {
+    if (loaded.current !== historyKey) return;
+    try { localStorage.setItem(historyKey, JSON.stringify({ chat: chat.slice(-80).map((m) => ({ ...m, undo: undefined })), notes: notes.current, at: Date.now() })); } catch { /* full or blocked */ }
+  }, [chat, historyKey]);
+  useEffect(() => {
+    try { const s = JSON.parse(localStorage.getItem(SIZE_KEY) ?? "null"); if (s?.w && s?.h) setSize({ w: s.w, h: s.h }); } catch { /* default size */ }
+  }, []);
+  const fit = (w: number, h: number) => ({ w: Math.round(Math.max(340, Math.min(w, innerWidth / 2, innerWidth - 40))), h: Math.round(Math.max(380, Math.min(h, innerHeight - 110))) });
+  function resize(e: ReactPointerEvent, axis: "both" | "x" | "y") {
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY, s0 = size;
+    let last = s0;
+    const onMove = (ev: PointerEvent) => { last = fit(axis === "y" ? s0.w : s0.w + (x0 - ev.clientX), axis === "x" ? s0.h : s0.h + (y0 - ev.clientY)); setSize(last); };
+    const onUp = () => { removeEventListener("pointermove", onMove); removeEventListener("pointerup", onUp); try { localStorage.setItem(SIZE_KEY, JSON.stringify(last)); } catch { /* not kept */ } };
+    addEventListener("pointermove", onMove); addEventListener("pointerup", onUp);
+  }
+  const half = typeof window !== "undefined" && size.w >= Math.floor(window.innerWidth / 2) - 2;
+  function toggleHalf() { const next = half ? fit(400, 560) : fit(innerWidth / 2, innerHeight - 110); setSize(next); try { localStorage.setItem(SIZE_KEY, JSON.stringify(next)); } catch { /* not kept */ } }
   useEffect(() => { ctl.current.speed = speed || 1; ctl.current.skip = speed === 0; }, [speed]);
   useEffect(() => { ctl.current.paused = paused; }, [paused]);
   useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [msgs, qi, stage, follow]);
-  useEffect(() => { talkEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [chat, panel]);
+  useEffect(() => { talkEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [chat, panel, thinking]);
 
   const cur = quote.currency || "AED";
   const hasLines = (quote.items ?? []).length > 0;
@@ -523,6 +594,17 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
         const b = buttonLabelled(`Remove ${a.label}`); if (!b) { miss(a.label); continue; }
         await move(ag, b, 10); await click(ag); b.click(); await sleep(250);
         undo.unshift({ k: "addCost", stage: a.stage, label: a.label, amount: a.amount, basis: "Put back by the agent" });
+      } else if (a.k === "editCost") {
+        await toLanded(ag);
+        const lab = costLabelInput(a.label), row = rowOf(lab);
+        const amts = row ? [...row.querySelectorAll<HTMLInputElement>('input[placeholder="0.00"]')] : [];
+        const el = amts[amts.length - 1] ?? null; if (!el) { miss(a.label); continue; }
+        undo.unshift({ k: "editCost", label: a.label, amount: n2(el.value) }); await typeInto(ag, el, String(a.amount));
+      } else if (a.k === "runCheck") {
+        if (!(await toTab(ag, "Verification", () => !!buttonWith("Run check") || !!buttonWith("Run again")))) { miss("the Verification tab"); continue; }
+        const b = buttonWith("Run check") ?? buttonWith("Run again");
+        if (!b || b.disabled) { miss("a way to run the check (you may not be allowed to run it)"); continue; }
+        await move(ag, b, 20); await click(ag); b.click(); await sleep(400);
       } else if (a.k === "pointSend") {
         await point("checker", buttonWith("Send for approval"), "This sends it to the approvers. That click stays with you.");
       }
@@ -539,7 +621,11 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
   }
   function openPanel() {
     setPanel(true);
-    if (!chatRef.current.length) {
+    if (restored.current) {
+      restored.current = false;
+      const f = figures(live.current);
+      setChat((c) => [...c, { agent: "reader", text: "Above is our earlier conversation on this quote. Where it stands now:", rows: [["Landed cost", `${cur} ${fmt(f.landed)}`], ["Selling, before VAT", `${cur} ${fmt(f.sale)}`], ["Margin", `${f.pct.toFixed(1)}%`]] }]);
+    } else if (!chatRef.current.length) {
       setChat([...summary("Ask me about this quote, or tell me what to change. I'll do it on the page and save."),
         ...(restLater.current ? [{ agent: "costing" as Agent, text: "The lines are priced. Shall I fill the rest with your answers?", chips: ["Yes, fill the rest"] }] : [])]);
     }
@@ -554,6 +640,11 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
       if (!last) { setChat((c) => [...c, { agent: "reader", text: "There's nothing of mine to undo." }]); return; }
       return undoMsg(last);
     }
+    const chip = SUGGEST.includes(text) || chatRef.current.some((m) => m.chips?.includes(text));
+    if (switchState?.ai_enabled && !chip) {
+      if (await askModel(text)) return;
+      setChat((c) => [...c, { agent: "reader", text: "The AI didn't answer this time, so here's what my own rules make of it:" }]);
+    }
     const r = understand(text, live.current, pending.current);
     const added = r.notes.filter((n) => !notes.current.includes(n));
     pending.current = r.pending;
@@ -563,19 +654,47 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
     notes.current.push(...added);
     if (r.acts.length) await run(r.acts, false, added);
   }
+  /** The model's reply, from the conversation so far and the quote; then its changes, made on the page. False: no answer. */
+  async function askModel(text: string): Promise<boolean> {
+    setThinking(true);
+    let res: AgentChatOut;
+    try {
+      const turns = [...chatRef.current.filter((m) => m.text), { me: true, text } as CMsg].slice(-16).map((m) => ({
+        role: m.me ? "user" : "assistant",
+        text: [m.text, ...(m.rows ?? []).map(([k, v]) => `${k}: ${v}`), ...(m.list ?? []).map((x) => `- ${x}`)].join("\n").slice(0, 3900),
+      }));
+      res = await api.post<AgentChatOut>(`/quote-requests/${quote.id}/agent-chat`, { messages: turns, notes: notes.current.slice(-20) });
+    } catch {
+      setThinking(false); return false;
+    }
+    setThinking(false);
+    const acts = toActs(res.actions, live.current), undoAsked = res.actions.some((a) => a.kind === "undo");
+    setChat((c) => [...c, { agent: acts.length ? actAgent(acts[0]) : "reader", text: res.reply }]);
+    if (undoAsked) {
+      const last = [...chatRef.current].reverse().find((m) => m.undo?.length);
+      if (last) await undoMsg(last);
+    }
+    if (!acts.length) return true;
+    if (saves(acts) && !editable) { setChat((c) => [...c, { agent: "reader", text: `This quote can't be changed now (it's ${quote.status.replace(/_/g, " ")}), so I can only answer.` }]); return true; }
+    await run(acts, false, [], true);
+    return true;
+  }
   function undoMsg(m: CMsg) { notes.current = notes.current.filter((n) => !m.added?.includes(n)); return run(m.undo!, true); }
-  async function run(acts: Act[], putBack = false, added: string[] = []) {
-    setChat((c) => [...c.map((m) => ({ ...m, undo: undefined })), { agent: actAgent(acts[0]), text: `${putBack ? "Putting it back" : "On it"}: ${acts.map((a) => `${AG[actAgent(a)][0]} ${actSay(a, cur)}`).join("; ")}. Watch the page.` }]);
-    await sleepReal(700);
+  async function run(acts: Act[], putBack = false, added: string[] = [], said = false) {
+    setChat((c) => [...c.map((m) => ({ ...m, undo: undefined })), ...(said ? [] : [{ agent: actAgent(acts[0]), text: `${putBack ? "Putting it back" : "On it"}: ${acts.map((a) => `${AG[actAgent(a)][0]} ${actSay(a, cur)}`).join("; ")}. Watch the page.` }])]);
+    await sleepReal(said ? 300 : 700);
     setPanel(false); setBusy(true);
     const undo = await doActs(acts);
-    const saves = acts.some((a) => a.k !== "pointSend");
-    if (saves) { const last = actAgent(acts[acts.length - 1]); setNow({ agent: last, text: "saves" }); await save(last); }
+    const saved = saves(acts);
+    if (saved) { const last = actAgent(acts[acts.length - 1]); setNow({ agent: last, text: "saves" }); await save(last); }
     hideCursors(); setNow(null); setBusy(false);
     const m = missed.current.splice(0), f = figures(live.current);
-    setChat((c) => [...c, saves
+    const checked = acts.some((a) => a.k === "runCheck");
+    setChat((c) => [...c, saved
       ? { agent: actAgent(acts[0]), text: putBack ? "Put back and saved." : m.length ? "Saved, but not everything:" : "Done and saved.", list: m.length ? m : undefined, rows: [["Landed cost", `${cur} ${fmt(f.landed)}`], ["Selling, before VAT", `${cur} ${fmt(f.sale)}`], ["Margin", `${f.pct.toFixed(1)}%`]], undo: putBack || !undo.length ? undefined : undo, added }
-      : { agent: "checker", text: "It's the Send for approval button at the top. I don't send quotes; that click is yours." }]);
+      : checked
+        ? { agent: "checker", text: m.length ? `I couldn't start the check: ${m.join(" ")}` : "The check is running on the Verification tab. It takes about a minute; the report shows there when it's done." }
+        : { agent: "checker", text: "It's the Send for approval button at the top. I don't send quotes; that click is yours." }]);
     setPanel(true);
   }
 
@@ -792,10 +911,18 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
             {!panel && !busy && hasLines && (() => { const n = headsUp(quote, notes.current).length; return n > 0 ? <span className="absolute -right-0.5 -top-0.5 grid size-5 place-items-center rounded-full bg-[#f2694f] text-[10.5px] font-bold text-[#0a0a0e] ring-2 ring-app">{n}</span> : null; })()}
           </button>
           {panel && (
-            <div className="fixed bottom-[84px] right-5 z-[64] flex h-[min(560px,calc(100vh-120px))] w-[min(400px,calc(100vw-40px))] flex-col overflow-hidden rounded-[16px] bg-panel shadow-[var(--shadow-float)] ring-1 ring-line">
+            <div style={{ width: `min(${size.w}px, calc(100vw - 40px))`, height: `min(${size.h}px, calc(100vh - 110px))` }}
+              className="fixed bottom-[84px] right-5 z-[64] flex flex-col overflow-hidden rounded-[16px] bg-panel shadow-[var(--shadow-float)] ring-1 ring-line">
+              {/* drag to resize: the left edge, the top edge, or the top-left corner */}
+              <div onPointerDown={(e) => resize(e, "x")} className="absolute inset-y-3 left-0 z-10 w-1.5 cursor-ew-resize hover:bg-accent/30" aria-hidden />
+              <div onPointerDown={(e) => resize(e, "y")} className="absolute inset-x-3 top-0 z-10 h-1.5 cursor-ns-resize hover:bg-accent/30" aria-hidden />
+              <div onPointerDown={(e) => resize(e, "both")} title="Drag to resize" className="absolute left-0 top-0 z-20 size-3.5 cursor-nwse-resize rounded-br-md hover:bg-accent/40" aria-hidden />
               <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
                 <Sparkles className="size-4 text-info" strokeWidth={2.4} />
                 <div className="min-w-0 flex-1"><div className="text-[13px] font-semibold">The agent</div><div className="truncate text-[11.5px] text-ink-4">{editable ? "Ask about this quote, or tell me what to change" : "Ask about this quote"}</div></div>
+                {switchState?.ai_enabled && <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[10.5px] text-ink-3" title="Typed messages are understood by a text model">AI</span>}
+                <button type="button" onClick={() => { setChat([]); chatRef.current = []; try { localStorage.removeItem(historyKey); } catch { /* nothing kept */ } openPanel(); }} className="text-[11px] text-ink-4 underline underline-offset-2 hover:text-ink">Clear</button>
+                <button type="button" aria-label={half ? "Make the chat smaller" : "Make the chat half the screen"} title={half ? "Smaller" : "Half the screen"} onClick={toggleHalf} className="grid size-7 place-items-center rounded-lg text-ink-3 hover:bg-panel-2 hover:text-ink">{half ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}</button>
                 <button type="button" aria-label="Close" onClick={() => setPanel(false)} className="grid size-7 place-items-center rounded-lg text-ink-3 hover:bg-panel-2 hover:text-ink"><X className="size-4" /></button>
               </div>
               <div className="min-h-0 flex-1 space-y-3 overflow-auto px-3.5 py-3">
@@ -806,7 +933,7 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
                     {avatar(m.agent!)}
                     <div className="min-w-0 flex-1 text-[13px] leading-relaxed">
                       <b className="text-[11.5px]" style={{ color: AG[m.agent!][1] }}>{AG[m.agent!][0]}</b>
-                      <div>{m.text}</div>
+                      <div className="whitespace-pre-line">{m.text}</div>
                       {m.rows && <dl className="mt-1.5 grid grid-cols-[1fr_auto] gap-x-3 border-t border-line pt-1.5 text-[12.5px]">{m.rows.map(([k, v], j) => <div key={j} className="contents"><dt className="text-ink-3">{k}</dt><dd className="tnum text-right">{v}</dd></div>)}</dl>}
                       {m.list && <ul className="mt-1 list-disc space-y-1 pl-4 text-[12.5px] text-ink-2">{m.list.map((x, j) => <li key={j}>{x}</li>)}</ul>}
                       {(m.chips?.length || m.undo?.length) ? (
@@ -818,6 +945,7 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
                     </div>
                   </div>
                 ))}
+                {thinking && <div className="flex items-center gap-2 pl-8 text-[12px] text-ink-4"><Loader2 className="size-3.5 animate-spin" /> thinking</div>}
                 <div ref={talkEnd} />
               </div>
               <div className="flex gap-1.5 overflow-x-auto border-t border-line px-3 pt-2 [scrollbar-width:none]">

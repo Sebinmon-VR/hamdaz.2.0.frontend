@@ -20,8 +20,8 @@ export default function QuoteAgentAdminPage() {
   const { data, error, isLoading, mutate } = useSWR<QuoteAgentSettingsOut>("/quote-requests/agent-settings", {
     revalidateOnFocus: false,
   });
-  const change = useAction(async (enabled: boolean) => {
-    const next = await api.put<QuoteAgentSettingsOut>("/quote-requests/agent-settings", { enabled });
+  const change = useAction(async (patch: { enabled?: boolean; ai_enabled?: boolean }) => {
+    const next = await api.put<QuoteAgentSettingsOut>("/quote-requests/agent-settings", patch);
     await mutate(next, { revalidate: false });
   });
 
@@ -57,26 +57,35 @@ export default function QuoteAgentAdminPage() {
             <PanelHead
               title="Quote agent"
               hint={data.updated_at ? `Last switched ${dateTime(data.updated_at)}${data.updated_by_name ? ` by ${data.updated_by_name}` : ""}` : "Never switched: on by default"}
-              action={<Badge tone={data.enabled ? "positive" : "danger"}>{data.enabled ? "On" : "Off"}</Badge>}
+              action={<span className="flex gap-1.5"><Badge tone={data.enabled ? "positive" : "danger"}>{data.enabled ? "On" : "Off"}</Badge>{data.enabled && <Badge tone={data.ai_enabled ? "positive" : "neutral"}>{data.ai_enabled ? "AI on" : "Rules only"}</Badge>}</span>}
             />
           </div>
           <div className="p-4">
             <Toggle
               checked={data.enabled}
               disabled={change.pending}
-              onChange={(next) => change.run(next)}
+              onChange={(next) => change.run({ enabled: next })}
               label="Show the agent on quote pages"
               hint="Off: the “Fill with the agent” button and the agent's icon disappear from every quote page within a minute. A fill already running finishes first. Nothing else on a quote changes, and nothing the agent saved is undone."
             />
             {change.error && <InlineNotice tone="danger" className="mt-3">{change.error}</InlineNotice>}
           </div>
+          <div className="p-4">
+            <Toggle
+              checked={data.ai_enabled}
+              disabled={change.pending || !data.enabled}
+              onChange={(next) => change.run({ ai_enabled: next })}
+              label="Understand typed messages with AI"
+              hint="On: what people type in the agent's chat goes to a text model with the conversation and the quote's figures, lines and supplier terms, so it follows plain language and words like “it” and “that”. The free models answer first (Groq, Cerebras); Claude Haiku 5.5 only when they don't. Each call is recorded in the quote's AI usage. The changes it asks for are checked, then made in the page's own fields and saved as before. Off: the agent keeps to its own fixed rules, at no cost."
+            />
+          </div>
           <dl className="grid grid-cols-[180px_minmax(0,1fr)] gap-x-4 gap-y-2 p-4 text-[12.5px]">
             <dt className="text-ink-3">What it does</dt>
             <dd>Reads the supplier&apos;s quote with the page&apos;s own reader, asks the questions, prices the lines through the supplier comparison, and types freight, duty, charges, delivery and validity into the page&apos;s own fields, then saves.</dd>
             <dt className="text-ink-3">After filling</dt>
-            <dd>An icon on the page: answers questions about the quote and makes changes on request, each one can be undone.</dd>
+            <dd>An icon on the page: answers questions about the quote and makes changes on request, each one can be undone. Each person&apos;s conversation is kept per quote in their own browser, and the chat can be widened to half the screen.</dd>
             <dt className="text-ink-3">What it never does</dt>
-            <dd>Send a quote for approval, approve one, or write to Zoho. It uses no AI model.</dd>
+            <dd>Send a quote for approval, approve one, or write to Zoho. Without the AI switch it uses no AI model.</dd>
           </dl>
         </Panel>
       )}

@@ -1993,6 +1993,8 @@ export interface ApprovalSettingsIn {
 /** GET/PUT /quote-requests/agent-settings: the quote agent on the quote page, on or off for everyone. */
 export interface QuoteAgentSettingsOut {
   enabled: boolean;
+  /** Typed messages understood by a text model (free tiers first, Claude after). */
+  ai_enabled: boolean;
   updated_at: string | null;
   updated_by_name: string | null;
   /** Whether the person asking may switch it (super admins). */
