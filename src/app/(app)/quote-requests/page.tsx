@@ -22,6 +22,7 @@ import { Empty, ErrorState, RowsSkeleton } from "@/components/ui/feedback";
 import { QuoteStatusBadge } from "@/components/quotes/QuoteRequestBits";
 import { DeleteQuoteDialog } from "@/components/quotes/DeleteQuote";
 import { ApprovalSettingsDialog } from "@/components/quotes/ApprovalSettingsDialog";
+import { CreateWithAgent } from "@/components/agent/CreateWithAgent";
 
 /**
  * Customer quotes we are putting together, and where each one has got to.
@@ -88,6 +89,8 @@ export default function QuoteRequestsPage() {
 
   return (
     <>
+      {/* Opened from the agent's "Create a quote with me", beside the character. */}
+      <CreateWithAgent />
       <PageHead
         title="Quote requests"
         count={data ? `${num(rows.length)}` : undefined}

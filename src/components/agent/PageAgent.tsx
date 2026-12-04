@@ -18,10 +18,11 @@ import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
 import useSWR from "swr";
-import { ArrowRight, Check, Loader2, Lock, Maximize2, Minimize2, Send, Undo2, X } from "lucide-react";
+import { ArrowRight, Check, Loader2, Lock, Maximize2, Minimize2, Plus, Send, Undo2, X } from "lucide-react";
 import { DEFAULT_AVATAR } from "@/lib/agents";
 import { AgentAvatar } from "@/components/agents/AgentAvatar";
 import { AgentHello, helloFor, mayHello } from "@/components/agent/AgentHello";
+import { CREATE_EVENT } from "@/components/agent/CreateWithAgent";
 import { api, ApiError } from "@/lib/api";
 import { buildNav, navItems } from "@/lib/nav";
 import { pageName, pageText, pressable, pressables } from "@/lib/screen";
@@ -93,6 +94,7 @@ export function PageAgent() {
   useEffect(() => setMounted(true), []);
   // Hello, once per page per visit, a moment after the page has drawn.
   const shown = mounted && !QUOTE_PAGE.test(pathname) && !!(sw?.enabled && sw.ai_enabled);
+  const onQuoteList = pathname === "/quote-requests";
   useEffect(() => {
     setHello(null);
     if (!shown) return;
@@ -249,6 +251,12 @@ export function PageAgent() {
   async function talk(text: string) {
     text = text.trim(); if (!text || busy || thinking) return;
     const here = pageName();
+    // On Quote requests, "create / make / start a quote" opens the agent's quote maker.
+    if (onQuoteList && /\b(create|make|new|raise|start|prepare)\b.*\bquot/i.test(text)) {
+      setChat((c) => [...c, { me: true, text, page: here }, { text: "Opening the quote maker: I'll pick the task, then you send me the supplier's quote." }]); setDraft("");
+      setPanel(false); dispatchEvent(new Event(CREATE_EVENT));
+      return;
+    }
     if (GUIDE_RX.test(text)) {
       setChat((c) => [...c, { me: true, text, page: here }, { text: "I'll show you, one step at a time. You press each one; Esc stops." }]); setDraft("");
       startGuide(text);
@@ -399,6 +407,13 @@ export function PageAgent() {
           </>
         );
       })()}
+      {onQuoteList && !panel && !busy && !guide && (
+        <button type="button" onClick={() => { setHello(null); dispatchEvent(new Event(CREATE_EVENT)); }}
+          title="I pick the task, you send the supplier's quote, I make the quote and fill it"
+          className="fixed bottom-[82px] right-4 z-[64] inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-2 text-[12.5px] font-bold text-accent-ink shadow-[var(--shadow-float)] transition hover:bg-accent-hover">
+          <Plus className="size-3.5" strokeWidth={2.6} /> Create a quote with me
+        </button>
+      )}
       {hello && !panel && !busy && !guide && (
         <AgentHello text={hello} onOpen={() => { setHello(null); setPanel(true); setTimeout(() => box.current?.focus(), 60); }} onClose={() => setHello(null)} />
       )}

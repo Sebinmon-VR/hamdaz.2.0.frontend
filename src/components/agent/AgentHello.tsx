@@ -17,7 +17,7 @@ export function helloFor(path: string, title: string): string {
   const p = path.replace(/\/+$/, "") || "/";
   const rules: [RegExp, string][] = [
     [/^\/dashboard$/, "Hi! Want to know what needs your attention today?"],
-    [/^\/quote-requests$/, "Looking for a quote? I can find it, or show only yours."],
+    [/^\/quote-requests$/, "Starting a new quote? Tap “Create a quote with me” and I'll pick the task."],
     [/^\/quote-requests\/new$/, "Starting a quote? Ask me and I'll walk you through it."],
     [/^\/quote-requests\/queue$/, "These are approved, waiting for Zoho. Want a quick summary?"],
     [/^\/quotes/, "Need a quote from Zoho? Tell me the customer or the number."],

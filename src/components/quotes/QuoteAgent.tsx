@@ -26,6 +26,7 @@ import { ArrowRight, Check, Loader2, Maximize2, Minimize2, Paperclip, Send, Tria
 import { DEFAULT_AVATAR } from "@/lib/agents";
 import { AgentAvatar } from "@/components/agents/AgentAvatar";
 import { AgentHello, mayHello } from "@/components/agent/AgentHello";
+import { startKey } from "@/components/agent/CreateWithAgent";
 import { Button } from "@/components/ui/controls";
 import { api, ApiError } from "@/lib/api";
 import type { AnalysisOffer, QuoteAgentSettingsOut, QuoteRequestOut, SupplierQuoteRow } from "@/lib/types";
@@ -464,6 +465,15 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
   const fileBox = useRef<HTMLInputElement>(null);
   useEffect(() => setMounted(true), []);
   useEffect(() => { live.current = quote; }, [quote]);
+  // Sent here by "Create with the agent": go straight on — read the quotes it attached, or ask for them.
+  useEffect(() => {
+    if (!mounted) return;
+    let how: string | null = null;
+    try { how = sessionStorage.getItem(startKey(quote.id)); if (how) sessionStorage.removeItem(startKey(quote.id)); } catch { /* nothing left for us */ }
+    if (!how || !editable) return;
+    open();
+    if (how === "read" && (quote.supplier_quotes ?? []).length) void read([]);
+  }, [mounted, quote.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { chatRef.current = chat; }, [chat]);
   // The conversation and what was noted in it, kept per quote in this browser, so a reload picks up where it was.
   const historyKey = `quote-agent:chat:${quote.id}`;
