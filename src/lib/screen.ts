@@ -158,12 +158,26 @@ const PRESSABLE =
 function labelOf(el: HTMLElement): string {
   const aria = el.getAttribute("aria-label");
   if (aria) return aria;
+  const by = el.getAttribute("aria-labelledby");
+  const named = by ? by.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? "").join(" ").trim() : "";
+  if (named) return named;
+  // A <label for> names any control, not only a box: a switch is a button named that way.
+  const forId = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent?.trim() : "";
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
-    const id = el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent;
     const wrapping = el.closest("label")?.textContent;
-    return (id || wrapping || el.getAttribute("placeholder") || el.name || "field").trim();
+    return (forId || wrapping || el.getAttribute("placeholder") || el.name || "field").trim();
   }
-  return (el.innerText || el.textContent || el.getAttribute("title") || "").trim();
+  return (forId || el.innerText || el.textContent || el.getAttribute("title") || "").trim();
+}
+
+/** What a control is set to now: a switch on or off, a box's value. Never a password. */
+function stateOf(el: HTMLElement): string {
+  const checked = el.getAttribute("aria-checked") ?? (el instanceof HTMLInputElement && ["checkbox", "radio"].includes(el.type) ? String(el.checked) : null);
+  if (checked !== null) return checked === "true" ? " (on)" : " (off)";
+  if (el instanceof HTMLInputElement && el.type === "password") return "";
+  if (el instanceof HTMLSelectElement) return ` = "${(el.selectedOptions[0]?.text ?? "").slice(0, 40)}"`;
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value ? ` = "${el.value.replace(/\s+/g, " ").slice(0, 40)}"` : " (empty)";
+  return "";
 }
 
 /**
@@ -180,10 +194,13 @@ export function pressables(limit = 140): Pressable[] {
     if (el.closest("[data-companion]")) continue;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
-    const label = labelOf(el).replace(/\s+/g, " ").slice(0, 80);
-    if (!label) continue;
+    const name = labelOf(el).replace(/\s+/g, " ").slice(0, 80);
+    if (!name) continue;
+    const label = `${name}${stateOf(el)}`.slice(0, 120);
     const kind =
-      el.getAttribute("role") === "tab"
+      el.getAttribute("role") === "switch"
+        ? "switch"
+        : el.getAttribute("role") === "tab"
         ? "tab"
         : el.tagName === "A"
           ? "link"

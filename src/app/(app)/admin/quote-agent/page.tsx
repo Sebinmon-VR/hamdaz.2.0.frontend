@@ -12,7 +12,7 @@ import { Toggle } from "@/components/ui/controls";
 import { Empty, ErrorState, InlineNotice, PanelSkeleton } from "@/components/ui/feedback";
 
 /**
- * The quote agent's switch, for a super admin: on or off on every quote page.
+ * The agent's switches, for a super admin: on or off everywhere, and its AI.
  * The backend refuses the change to anybody else as well.
  */
 export default function QuoteAgentAdminPage() {
@@ -30,7 +30,7 @@ export default function QuoteAgentAdminPage() {
       <Empty
         icon={ShieldCheck}
         title="Super admins only"
-        body="Switching the quote agent on or off is kept to super admins."
+        body="Switching the agent on or off is kept to super admins."
       />
     );
   }
@@ -38,8 +38,8 @@ export default function QuoteAgentAdminPage() {
     <div className="space-y-4">
       <PageHead
         eyebrow="Administration"
-        title="Quote agent"
-        lead="The agent on the quote page that reads a supplier's quote, asks what the quote needs decided, and fills the page. Switch it off here for everyone if it goes wrong."
+        title="Agent"
+        lead="The round agent icon on every page: on a quote it reads the supplier's quote, asks and fills the page; on any other page it reads what's on screen, answers, and does what's asked there. Switch it off here for everyone if it goes wrong."
       />
       {isLoading ? (
         <PanelSkeleton />
@@ -55,7 +55,7 @@ export default function QuoteAgentAdminPage() {
         <Panel className="divide-y divide-line">
           <div className="p-4">
             <PanelHead
-              title="Quote agent"
+              title="Agent"
               hint={data.updated_at ? `Last switched ${dateTime(data.updated_at)}${data.updated_by_name ? ` by ${data.updated_by_name}` : ""}` : "Never switched: on by default"}
               action={<span className="flex gap-1.5"><Badge tone={data.enabled ? "positive" : "danger"}>{data.enabled ? "On" : "Off"}</Badge>{data.enabled && <Badge tone={data.ai_enabled ? "positive" : "neutral"}>{data.ai_enabled ? "AI on" : "Rules only"}</Badge>}</span>}
             />
@@ -65,8 +65,8 @@ export default function QuoteAgentAdminPage() {
               checked={data.enabled}
               disabled={change.pending}
               onChange={(next) => change.run({ enabled: next })}
-              label="Show the agent on quote pages"
-              hint="Off: the “Fill with the agent” button and the agent's icon disappear from every quote page within a minute. A fill already running finishes first. Nothing else on a quote changes, and nothing the agent saved is undone."
+              label="Show the agent"
+              hint="Off: the agent's icon and “Fill with the agent” disappear from every page within a minute. A fill already running finishes first. Nothing else changes, and nothing the agent saved is undone."
             />
             {change.error && <InlineNotice tone="danger" className="mt-3">{change.error}</InlineNotice>}
           </div>
@@ -75,12 +75,14 @@ export default function QuoteAgentAdminPage() {
               checked={data.ai_enabled}
               disabled={change.pending || !data.enabled}
               onChange={(next) => change.run({ ai_enabled: next })}
-              label="Understand typed messages with AI"
-              hint="On: what people type in the agent's chat goes to a text model with the conversation and the quote's figures, lines and supplier terms, so it follows plain language and words like “it” and “that”. The free models answer first (Groq, Cerebras); Claude Haiku 5.5 only when they don't. Each call is recorded in the quote's AI usage. The changes it asks for are checked, then made in the page's own fields and saved as before. Off: the agent keeps to its own fixed rules, at no cost."
+              label="Understand typed messages with AI (needed for the agent on pages other than quotes)"
+              hint="On: what people type goes to a text model with the conversation and what is on their screen (on a quote: its figures, lines and supplier terms), so it follows plain language and words like “it” and “that”. Free models answer first (Groq, Cerebras); Claude Haiku 5.5 only when they don't. Pages with pay or personal HR records are never sent. It only opens pages the person's own menu offers, and never presses anything that sends, approves, deletes or pays. Quote calls are recorded in the quote's AI usage; others in the server log. Off: the icon shows on quotes only, keeping to its fixed rules, at no cost."
             />
           </div>
           <dl className="grid grid-cols-[180px_minmax(0,1fr)] gap-x-4 gap-y-2 p-4 text-[12.5px]">
-            <dt className="text-ink-3">What it does</dt>
+            <dt className="text-ink-3">On any other page</dt>
+            <dd>Reads what the person sees, answers about it, points the way, presses buttons, fills forms and saves, and opens other pages from their own menu. Typed changes can be undone.</dd>
+            <dt className="text-ink-3">On a quote</dt>
             <dd>Reads the supplier&apos;s quote with the page&apos;s own reader, asks the questions, prices the lines through the supplier comparison, and types freight, duty, charges, delivery and validity into the page&apos;s own fields, then saves.</dd>
             <dt className="text-ink-3">After filling</dt>
             <dd>An icon on the page: answers questions about the quote and makes changes on request, each one can be undone. Each person&apos;s conversation is kept per quote in their own browser, and the chat can be widened to half the screen.</dd>

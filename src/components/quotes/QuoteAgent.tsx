@@ -15,7 +15,7 @@
  * Understanding is rules only (no model). Everything it does goes through the page's own inputs, so the page's own
  * checks and its own Save apply exactly as when a person types.
  *
- * A super admin switches it off for everyone on the admin page "Quote agent". It shows only while that switch reads
+ * A super admin switches it off for everyone on the admin page "Agent". It shows only while that switch reads
  * on, so a switch that cannot be read (an older backend, an error) keeps it hidden. Open pages follow within a minute.
  */
 import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";

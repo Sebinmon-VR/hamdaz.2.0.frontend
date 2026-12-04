@@ -10,6 +10,7 @@ import { SessionProvider, useLoadSession } from "@/lib/session";
 import { TabsProvider } from "@/lib/tabs";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { CompanionLayer } from "@/components/agents/Companion";
+import { PageAgent } from "@/components/agent/PageAgent";
 import { AGENTS_ENABLED } from "@/lib/features";
 import { Doodles } from "@/components/shell/Doodles";
 import { RouteProgress } from "@/components/shell/RouteProgress";
@@ -108,6 +109,9 @@ function Shell({ children }: { children: React.ReactNode }) {
           {/* An agent let out of the command bar, following the pointer. Here
               rather than in a screen so it stays out across navigation. */}
           {AGENTS_ENABLED && <CompanionLayer />}
+          {/* The agent's round icon, on every screen (a quote has its own).
+              Here so it, and its conversation, stay across navigation. */}
+          <PageAgent />
           <main className="flex min-w-0 flex-1 flex-col gap-3">
             {/* The open screens ride on the ground rather than in a block:
                 they are a list of places, not a second navigation, and giving
