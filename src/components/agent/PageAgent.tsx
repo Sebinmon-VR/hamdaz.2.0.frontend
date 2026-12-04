@@ -18,7 +18,9 @@ import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import clsx from "clsx";
 import useSWR from "swr";
-import { Loader2, Lock, Maximize2, Minimize2, Send, Sparkles, Undo2, X } from "lucide-react";
+import { ArrowRight, Check, Loader2, Lock, Maximize2, Minimize2, Send, Undo2, X } from "lucide-react";
+import { DEFAULT_AVATAR } from "@/lib/agents";
+import { AgentAvatar } from "@/components/agents/AgentAvatar";
 import { api, ApiError } from "@/lib/api";
 import { buildNav, navItems } from "@/lib/nav";
 import { pageName, pageText, pressable, pressables } from "@/lib/screen";
@@ -30,7 +32,14 @@ const isPrivate = (p: string) => PRIVATE.some((x) => p === x || p.startsWith(`${
 const NEVER_PRESS = /\b(send|submit|approve|reject|decline|delete|remove|discard|pay|payout|publish|sign ?out|log ?out|archive|deactivate|disable|revoke|terminate|wipe|reset|invoice|transfer|mark as leaving|cancel (the|this|quote|request|order))/i;
 /** A quote has its own agent. */
 const QUOTE_PAGE = /^\/quote-requests\/(?!new$|queue$)[^/]+$/;
-const SUGGEST = ["What's on this page?", "What needs my attention here?", "What can I do on this page?"];
+const SUGGEST = ["What's on this page?", "What needs my attention here?", "How do I raise a new quote?"];
+/** The agent's character: the felt one from before, eyes following the pointer. */
+const LOOK = DEFAULT_AVATAR;
+/** "How do I …", "show me how …": walked through one step at a time, the person pressing each one. */
+const GUIDE_RX = /\b(how (do|can|would|should) i|how to|show me how|walk me through|guide me|teach me|steps to)\b/i;
+interface GuideStep { action: "click" | "navigate" | "done"; say: string; target: string | null; path: string | null; how: string }
+interface Guide { goal: string; step: GuideStep | null; busy: boolean; count: number; missing: boolean }
+const RING_PAD = 6;
 const SIZE_KEY = "quote-agent:size";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(ok: () => boolean, ms: number) { const end = Date.now() + ms; while (!ok() && Date.now() < end) await sleep(100); return ok(); }
@@ -63,6 +72,12 @@ export function PageAgent() {
   const [cursor, setCursor] = useState({ x: -200, y: -200, on: false, clk: 0, dur: 0 });
   const [bubble, setBubble] = useState<{ x: number; y: number; text: string } | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 400, h: 560 });
+  const [guide, setGuide] = useState<Guide | null>(null);
+  const guideGoal = useRef<string | null>(null);
+  const guideDone = useRef<string[]>([]);
+  const ring = useRef<HTMLDivElement>(null);
+  const gcard = useRef<HTMLDivElement>(null);
+  const perch = useRef<HTMLDivElement>(null);
   const chatRef = useRef<Msg[]>([]);
   const undoRef = useRef<{ el: Field; value: string }[]>([]);
   const pos = useRef({ x: -200, y: -200 });
@@ -156,6 +171,62 @@ export function PageAgent() {
     return { notDone, filled: undo.length > 0 };
   }
 
+  /* ── a walk-through: one step at a time; the person presses each one ── */
+  function stopGuide() { guideGoal.current = null; setGuide(null); }
+  async function planGuide() {
+    const goal = guideGoal.current; if (!goal) return;
+    setGuide((g) => g && { ...g, busy: true, missing: false });
+    try {
+      const priv = isPrivate(location.pathname);
+      const next = await api.post<GuideStep>("/page-agent/guide/next", { goal, path: location.pathname, page: pageName(), elements: priv ? [] : pressables(140), pages, done: guideDone.current });
+      if (guideGoal.current !== goal) return;
+      setGuide((g) => g && { ...g, step: next, busy: false, count: g.count + 1 });
+      if (next.action === "navigate" && next.path) {
+        guideDone.current.push(`nav:${next.path}`);
+        router.push(next.path);
+        await waitFor(() => location.pathname === next.path, 6000); await sleep(1000);
+        if (guideGoal.current === goal) void planGuide();
+      }
+    } catch {
+      setGuide((g) => g && { ...g, busy: false, step: { action: "done", say: "I lost my way there. Ask me again?", target: null, path: null, how: "busy" } });
+    }
+  }
+  function startGuide(goal: string) {
+    guideDone.current = []; guideGoal.current = goal; setPanel(false);
+    setGuide({ goal, step: null, busy: true, count: 0, missing: false });
+    void planGuide();
+  }
+  // A click step: ring the control, perch beside it, and wait for the person to press it.
+  useEffect(() => {
+    const step = guide?.step;
+    if (!step || step.action !== "click" || !step.target) return;
+    const el = pressable(step.target);
+    if (!el) { setGuide((g) => g && { ...g, missing: true }); return; }
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    const target = step.target;
+    let frame = 0;
+    const follow = () => {
+      const r = el.getBoundingClientRect();
+      if (ring.current) Object.assign(ring.current.style, { left: `${r.left - RING_PAD}px`, top: `${r.top - RING_PAD}px`, width: `${r.width + RING_PAD * 2}px`, height: `${r.height + RING_PAD * 2}px` });
+      if (gcard.current) {
+        const below = r.bottom + 16, top = below + 170 < innerHeight ? below : Math.max(12, r.top - 186);
+        Object.assign(gcard.current.style, { left: `${Math.min(Math.max(12, r.left), innerWidth - 332)}px`, top: `${top}px` });
+      }
+      if (perch.current) Object.assign(perch.current.style, { left: `${Math.min(r.right + 6, innerWidth - 56)}px`, top: `${Math.max(8, r.top - 40)}px` });
+      frame = requestAnimationFrame(follow);
+    };
+    frame = requestAnimationFrame(follow);
+    const pressed = () => { guideDone.current.push(target); setTimeout(() => void planGuide(), 900); };
+    el.addEventListener("click", pressed, { capture: true, once: true });
+    return () => { cancelAnimationFrame(frame); el.removeEventListener("click", pressed, { capture: true }); };
+  }, [guide?.step]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!guide) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopImmediatePropagation(); stopGuide(); } };
+    addEventListener("keydown", key, true);
+    return () => removeEventListener("keydown", key, true);
+  }, [guide]);
+
   /** The page as it is now, and the model's answer to the conversation on it. */
   async function ask(turns: { role: string; text: string }[]): Promise<PageChatOut> {
     const path = location.pathname, priv = isPrivate(path);
@@ -165,6 +236,11 @@ export function PageAgent() {
   async function talk(text: string) {
     text = text.trim(); if (!text || busy || thinking) return;
     const here = pageName();
+    if (GUIDE_RX.test(text)) {
+      setChat((c) => [...c, { me: true, text, page: here }, { text: "I'll show you, one step at a time. You press each one; Esc stops." }]); setDraft("");
+      startGuide(text);
+      return;
+    }
     setChat((c) => [...c, { me: true, text, page: here }]); setDraft("");
     let turns = [...chatRef.current, { me: true, text, page: here } as Msg].slice(-16).map((m) => ({
       role: m.me ? "user" : "assistant",
@@ -226,8 +302,10 @@ export function PageAgent() {
         </div>
       )}
       <button type="button" aria-label={panel ? "Close the agent" : "Ask the agent"} title="Ask the agent" onClick={() => (busy ? null : setPanel((p) => !p))}
-        className="fixed bottom-5 right-5 z-[65] grid size-[52px] place-items-center rounded-full bg-accent text-accent-ink shadow-[var(--shadow-float)] transition hover:scale-105">
-        {busy ? <Loader2 className="size-5 animate-spin" strokeWidth={2.4} /> : panel ? <X className="size-5" strokeWidth={2.4} /> : <Sparkles className="size-5" strokeWidth={2.4} />}
+        className="fixed bottom-3 right-4 z-[65] grid size-[64px] place-items-center transition hover:scale-105" style={{ filter: "drop-shadow(0 6px 14px rgba(0,0,0,.35))" }}>
+        <AgentAvatar spec={LOOK} size={60} mood={busy || thinking ? "active" : "idle"} title="The agent" />
+        {(busy || thinking) && <span className="absolute -left-0.5 top-0 grid size-5 place-items-center rounded-full bg-panel ring-1 ring-line"><Loader2 className="size-3 animate-spin text-ink-3" /></span>}
+        {panel && !busy && <span className="absolute -left-0.5 top-0 grid size-5 place-items-center rounded-full bg-panel ring-1 ring-line"><X className="size-3 text-ink-3" /></span>}
       </button>
       {panel && (
         <div style={{ width: `min(${size.w}px, calc(100vw - 40px))`, height: `min(${size.h}px, calc(100vh - 110px))` }}
@@ -236,7 +314,7 @@ export function PageAgent() {
           <div onPointerDown={(e) => resize(e, "y")} className="absolute inset-x-3 top-0 z-10 h-1.5 cursor-ns-resize hover:bg-accent/30" aria-hidden />
           <div onPointerDown={(e) => resize(e, "both")} title="Drag to resize" className="absolute left-0 top-0 z-20 size-3.5 cursor-nwse-resize rounded-br-md hover:bg-accent/40" aria-hidden />
           <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
-            <Sparkles className="size-4 text-info" strokeWidth={2.4} />
+            <AgentAvatar spec={LOOK} size={26} mood="still" />
             <div className="min-w-0 flex-1"><div className="text-[13px] font-semibold">The agent</div><div className="truncate text-[11.5px] text-ink-4">{title ? `On ${title}` : "Ask about this page, or tell me what to do"}</div></div>
             <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[10.5px] text-ink-3" title="Typed messages are understood by a text model">AI</span>
             <button type="button" onClick={() => { setChat([]); try { localStorage.removeItem(historyKey); } catch { /* nothing kept */ } }} className="text-[11px] text-ink-4 underline underline-offset-2 hover:text-ink">Clear</button>
@@ -257,7 +335,7 @@ export function PageAgent() {
               </div>
             ) : (
               <div key={i} className="flex gap-2">
-                <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-md text-[10px] font-bold text-[#0a0a0e]" style={{ background: COLOR }}>A</span>
+                <span className="mt-0.5 shrink-0"><AgentAvatar spec={LOOK} size={24} mood="still" /></span>
                 <div className="min-w-0 flex-1 text-[13px] leading-relaxed">
                   <div className="whitespace-pre-line">{m.text}</div>
                   {m.list && <ul className="mt-1 list-disc space-y-1 pl-4 text-[12.5px] text-ink-2">{m.list.map((x, j) => <li key={j}>{x}</li>)}</ul>}
@@ -278,6 +356,36 @@ export function PageAgent() {
           </form>
         </div>
       )}
+      {guide && (() => {
+        const pointing = guide.step?.action === "click" && !guide.missing;
+        return (
+          <>
+            {pointing && <div ref={ring} aria-hidden className="pointer-events-none fixed z-[67] rounded-[14px] border-2 border-accent transition-[left,top,width,height] duration-200" style={{ boxShadow: "0 0 0 9999px rgb(8 8 16 / 0.38)" }} />}
+            {pointing && <div ref={perch} aria-hidden className="pointer-events-none fixed z-[68] transition-[left,top] duration-300"><AgentAvatar spec={LOOK} size={44} mood="active" /></div>}
+            <div ref={gcard} role="dialog" aria-label="Walk-through" className="fixed z-[71] w-[320px] rounded-[18px] bg-panel p-3.5 shadow-[var(--shadow-float)] ring-1 ring-line"
+              style={pointing ? undefined : { right: 20, bottom: 96 }}>
+              <div className="flex items-center gap-2">
+                <AgentAvatar spec={LOOK} size={26} mood={guide.busy ? "active" : "still"} />
+                <span className="micro flex-1 truncate text-ink-4">{guide.busy && !guide.step ? "Working it out" : `Step ${Math.max(1, guide.count)}`} · {guide.goal}</span>
+                <button type="button" onClick={stopGuide} aria-label="Stop the walk-through" className="grid size-7 place-items-center rounded-full text-ink-4 hover:bg-panel-2 hover:text-ink"><X className="size-3.5" /></button>
+              </div>
+              <p className="mt-2.5 text-[13px] leading-relaxed">
+                {guide.busy && (!guide.step || guide.step.action !== "click")
+                  ? <span className="flex items-center gap-2 text-ink-3"><Loader2 className="size-3.5 animate-spin" /> {guide.step?.action === "navigate" ? guide.step.say : "Looking at the screen…"}</span>
+                  : guide.step?.say}
+              </p>
+              {guide.missing && <p className="mt-1.5 text-[11.5px] text-warn">I can&apos;t see it on the screen: it may be further down or inside a tab.</p>}
+              <div className="mt-3 flex items-center gap-2">
+                {guide.step?.action === "done"
+                  ? <button type="button" onClick={stopGuide} className="inline-flex h-8 items-center gap-1.5 rounded-[12px] bg-accent px-3 text-[12px] font-bold text-accent-ink"><Check className="size-3.5" strokeWidth={2.6} /> Got it</button>
+                  : <button type="button" disabled={guide.busy} onClick={() => { if (guide.step?.target) guideDone.current.push(guide.step.target); void planGuide(); }}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[12px] border border-line px-3 text-[12px] text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-40">{pointing ? "Done it" : "Next"} <ArrowRight className="size-3.5" /></button>}
+                <span className="ml-auto text-[10.5px] text-ink-4">{guide.step?.how === "system" ? "the app's own steps · free" : guide.step?.how === "free" ? "free AI · $0" : ""}</span>
+              </div>
+            </div>
+          </>
+        );
+      })()}
       {bubble && (
         <div className="fixed z-[66] w-[280px] rounded-xl bg-panel px-3 py-2 text-[12px] leading-snug shadow-[var(--shadow-float)] ring-1 ring-line-strong" style={{ left: bubble.x, top: bubble.y }}>
           <b style={{ color: COLOR }}>Agent</b> {bubble.text}
@@ -286,7 +394,7 @@ export function PageAgent() {
       <div className="pointer-events-none fixed inset-0 z-[70]" aria-hidden>
         <div className="absolute left-0 top-0" style={{ transform: `translate(${cursor.x}px, ${cursor.y}px)`, transition: `transform ${cursor.dur}ms cubic-bezier(.3,.7,.2,1), opacity .4s`, opacity: cursor.on ? 1 : 0 }}>
           <svg width="20" height="20" viewBox="0 0 20 20" style={{ filter: "drop-shadow(0 2px 3px rgba(0,0,0,.45))" }}><path d="M2 2l6.5 15.5 2.2-6.3 6.3-2.2z" fill={COLOR} stroke="#fff" strokeWidth="1.3" strokeLinejoin="round" /></svg>
-          <span className="absolute left-[15px] top-[18px] whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-bold text-[#0a0a0e]" style={{ background: COLOR }}>Agent</span>
+          <span className="absolute left-[12px] top-[10px]"><AgentAvatar spec={LOOK} size={40} mood={cursor.on ? "active" : "still"} /></span>
           {cursor.clk > 0 && <span key={cursor.clk} className={clsx("absolute -left-2 -top-2 size-[18px] rounded-full border-2")} style={{ borderColor: COLOR, animation: "pageagentclk .45s ease-out forwards" }} />}
         </div>
       </div>

@@ -22,7 +22,9 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } f
 import { createPortal } from "react-dom";
 import useSWR from "swr";
 import clsx from "clsx";
-import { ArrowRight, Check, Loader2, Maximize2, Minimize2, Paperclip, Send, Sparkles, TriangleAlert, Undo2, Upload, X } from "lucide-react";
+import { ArrowRight, Check, Loader2, Maximize2, Minimize2, Paperclip, Send, TriangleAlert, Undo2, Upload, X } from "lucide-react";
+import { DEFAULT_AVATAR } from "@/lib/agents";
+import { AgentAvatar } from "@/components/agents/AgentAvatar";
 import { Button } from "@/components/ui/controls";
 import { api, ApiError } from "@/lib/api";
 import type { AnalysisOffer, QuoteAgentSettingsOut, QuoteRequestOut, SupplierQuoteRow } from "@/lib/types";
@@ -893,7 +895,7 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
     <>
       {stage === "closed" && !showIcon && editable && (
         <button id="agent-launch" type="button" onClick={open} className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-accent px-4 py-2.5 text-[13px] font-bold text-accent-ink shadow-[var(--shadow-float)] transition hover:bg-accent-hover">
-          <Sparkles className="size-4" strokeWidth={2.4} /> Fill with the agent
+          <AgentAvatar spec={DEFAULT_AVATAR} size={24} mood="idle" /> Fill with the agent
         </button>
       )}
 
@@ -906,8 +908,10 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
             </div>
           )}
           <button type="button" aria-label={panel ? "Close the agent" : "Ask the agent"} title="Ask the agent" onClick={() => (busy ? null : panel ? setPanel(false) : openPanel())}
-            className="fixed bottom-5 right-5 z-[65] grid size-[52px] place-items-center rounded-full bg-accent text-accent-ink shadow-[var(--shadow-float)] transition hover:scale-105">
-            {busy ? <Loader2 className="size-5 animate-spin" strokeWidth={2.4} /> : panel ? <X className="size-5" strokeWidth={2.4} /> : <Sparkles className="size-5" strokeWidth={2.4} />}
+            className="fixed bottom-3 right-4 z-[65] grid size-[64px] place-items-center transition hover:scale-105" style={{ filter: "drop-shadow(0 6px 14px rgba(0,0,0,.35))" }}>
+            <AgentAvatar spec={DEFAULT_AVATAR} size={60} mood={busy ? "active" : "idle"} title="The agent" />
+            {busy && <span className="absolute -left-0.5 top-0 grid size-5 place-items-center rounded-full bg-panel ring-1 ring-line"><Loader2 className="size-3 animate-spin text-ink-3" /></span>}
+            {panel && !busy && <span className="absolute -left-0.5 top-0 grid size-5 place-items-center rounded-full bg-panel ring-1 ring-line"><X className="size-3 text-ink-3" /></span>}
             {!panel && !busy && hasLines && (() => { const n = headsUp(quote, notes.current).length; return n > 0 ? <span className="absolute -right-0.5 -top-0.5 grid size-5 place-items-center rounded-full bg-[#f2694f] text-[10.5px] font-bold text-[#0a0a0e] ring-2 ring-app">{n}</span> : null; })()}
           </button>
           {panel && (
@@ -918,7 +922,7 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
               <div onPointerDown={(e) => resize(e, "y")} className="absolute inset-x-3 top-0 z-10 h-1.5 cursor-ns-resize hover:bg-accent/30" aria-hidden />
               <div onPointerDown={(e) => resize(e, "both")} title="Drag to resize" className="absolute left-0 top-0 z-20 size-3.5 cursor-nwse-resize rounded-br-md hover:bg-accent/40" aria-hidden />
               <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
-                <Sparkles className="size-4 text-info" strokeWidth={2.4} />
+                <AgentAvatar spec={DEFAULT_AVATAR} size={26} mood="still" />
                 <div className="min-w-0 flex-1"><div className="text-[13px] font-semibold">The agent</div><div className="truncate text-[11.5px] text-ink-4">{editable ? "Ask about this quote, or tell me what to change" : "Ask about this quote"}</div></div>
                 {switchState?.ai_enabled && <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[10.5px] text-ink-3" title="Typed messages are understood by a text model">AI</span>}
                 <button type="button" onClick={() => { setChat([]); chatRef.current = []; try { localStorage.removeItem(historyKey); } catch { /* nothing kept */ } openPanel(); }} className="text-[11px] text-ink-4 underline underline-offset-2 hover:text-ink">Clear</button>
@@ -964,7 +968,7 @@ export function QuoteAgent({ quote, editable, onChanged }: { quote: QuoteRequest
       {(stage === "send" || stage === "reading" || stage === "asking" || stage === "ready") && (
         <div className="fixed inset-0 z-50 flex flex-col gap-3 bg-app p-3 text-ink sm:p-4">
           <header className="flex items-center gap-3 rounded-[20px] bg-panel px-5 py-3">
-            <Sparkles className="size-4 text-info" strokeWidth={2.4} />
+            <AgentAvatar spec={DEFAULT_AVATAR} size={26} mood="still" />
             <div className="min-w-0">
               <div className="truncate text-[15px] font-bold">The agent · {quote.title}</div>
               <div className="truncate text-[12px] text-ink-3">{[quote.customer_name, quote.rfp_number && `RFP ${quote.rfp_number}`, quote.incoterm_required && `${quote.incoterm_required}${quote.incoterm_place ? ` ${quote.incoterm_place}` : ""}`, quote.cf_bcd && `closes ${nice(new Date(quote.cf_bcd))}`].filter(Boolean).join(" · ")}</div>
