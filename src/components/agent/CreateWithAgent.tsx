@@ -47,14 +47,32 @@ export function CreateWithAgent() {
   const [err, setErr] = useState<string | null>(null);
   const [doing, setDoing] = useState("");
   const fileBox = useRef<HTMLInputElement>(null);
+  /** The task a Teams card's "Create quote with agent" asked for (?create=<task id>). */
+  const [wanted, setWanted] = useState<string | null>(null);
+  const [missing, setMissing] = useState<string | null>(null);
   const live = useSWR<QuotableTasksOut>(open ? withQuery("/quote-requests/tasks", { scope: "live" }) : null, { revalidateOnFocus: false });
-  const all = useSWR<QuotableTasksOut>(open && search.trim() ? withQuery("/quote-requests/tasks", { scope: "open" }) : null, { revalidateOnFocus: false });
+  const all = useSWR<QuotableTasksOut>(open && (search.trim() || wanted) ? withQuery("/quote-requests/tasks", { scope: "open" }) : null, { revalidateOnFocus: false });
   const teams = session.teams.map((t) => t.team).filter((t) => !t.archived_at);
   useEffect(() => {
     const go = () => start();
     addEventListener(CREATE_EVENT, go);
     return () => removeEventListener(CREATE_EVENT, go);
   }); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get("create");
+    if (!id) return;
+    history.replaceState(null, "", location.pathname);
+    start();
+    setWanted(id);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!wanted || !all.data) return;
+    const t = [...all.data.tasks, ...(live.data?.tasks ?? [])].find((x) => x.id === wanted);
+    setWanted(null);
+    if (!t) { setMissing(wanted); return; }
+    setTask(t); setAnyway(false); setErr(null);
+    if (!t.quote_request_id) setStep(teams.length > 1 ? "team" : "files");
+  }, [wanted, all.data, live.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (sw?.enabled !== true) return null;
 
@@ -65,7 +83,7 @@ export function CreateWithAgent() {
     ? (all.data?.tasks ?? live.data?.tasks ?? []).filter((t) => [t.id, t.title, t.end_user ?? ""].some((v) => v.toLowerCase().includes(words))).slice(0, 8)
     : [];
 
-  function start() { setOpen(true); setStep("task"); setTask(null); setAnyway(false); setTeam(teams.length === 1 ? teams[0].slug : null); setSearch(""); setFiles([]); setErr(null); }
+  function start() { setOpen(true); setStep("task"); setTask(null); setAnyway(false); setTeam(teams.length === 1 ? teams[0].slug : null); setSearch(""); setFiles([]); setErr(null); setMissing(null); }
   function pick(t: QuotableTaskOut) { setTask(t); setAnyway(false); setErr(null); if (!t.quote_request_id) setStep(teams.length > 1 ? "team" : "files"); }
   async function make(list: File[]) {
     if (!task || !team) return;
@@ -122,7 +140,8 @@ export function CreateWithAgent() {
           <div className="mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col gap-4 overflow-auto rounded-[20px] bg-panel p-6">
             {step === "task" && (
               <>
-                {live.isLoading && !live.data ? say(<span className="flex items-center gap-2 text-ink-3"><Loader2 className="size-3.5 animate-spin" /> Looking at your tasks…</span>)
+                {missing && say(<>Task <b>#{missing}</b> is not among your open tasks, so I can&apos;t raise its quote here. Pick one of yours below.</>)}
+                {(live.isLoading && !live.data) || wanted ? say(<span className="flex items-center gap-2 text-ink-3"><Loader2 className="size-3.5 animate-spin" /> {wanted ? `Finding task #${wanted}…` : "Looking at your tasks…"}</span>)
                   : live.data && !live.data.in_sharepoint ? say("You are not on the Proposals list, so I have no tasks to raise a quote from. Use New quote for a blank one.")
                   : task?.quote_request_id && !anyway ? (
                     <>
