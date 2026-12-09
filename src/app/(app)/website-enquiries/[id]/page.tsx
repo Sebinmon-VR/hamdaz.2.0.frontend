@@ -2,7 +2,8 @@
 
 import { use, useEffect, useState } from "react";
 import useSWR from "swr";
-import { Mail, MessageCircle, Phone, Save } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Mail, MessageCircle, Phone, RotateCcw, Save, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { dateTime, humanise, relative } from "@/lib/format";
 import { useAction } from "@/lib/hooks";
@@ -38,7 +39,13 @@ function whatsapp(phone: string | null): string | null {
  * from, and what has been done about it.
  */
 function Enquiry({ id }: { id: string }) {
+  const router = useRouter();
   const enquiry = useSWR<WebsiteEnquiryOut>(`/website-enquiries/${id}`);
+  // To the bin (back to the list), or out of it (stays here).
+  const bin = useAction(async (restore: boolean) => {
+    if (restore) await enquiry.mutate(await api.post<WebsiteEnquiryOut>(`/website-enquiries/${id}/restore`), { revalidate: false });
+    else { await api.del(`/website-enquiries/${id}`); router.push("/website-enquiries"); }
+  });
   // Only the people who can open this page can be given it, and the backend
   // says who they are.
   const people = useSWR<WebsitePersonOut[]>("/website-enquiries/people", { revalidateOnFocus: false });
@@ -60,8 +67,24 @@ function Enquiry({ id }: { id: string }) {
         title={data.name}
         lead={data.company ?? undefined}
         faces={<Avatar name={data.name} seed={data.id} size="sm" />}
-        actions={<StatusBadge status={data.status} />}
+        actions={
+          <>
+            <StatusBadge status={data.status} />
+            {!data.deleted_at && (
+              <Button size="sm" icon={Trash2} loading={bin.pending} onClick={() => bin.run(false)} title="Moves it to the bin; it can be restored">Delete</Button>
+            )}
+          </>
+        }
       />
+      {data.deleted_at && (
+        <InlineNotice tone="warn">
+          <span className="flex flex-wrap items-center gap-3">
+            In the bin since {dateTime(data.deleted_at)}{data.deleted_by ? `, deleted by ${data.deleted_by.name}` : ""}. It is not on the list until restored.
+            <Button size="sm" icon={RotateCcw} loading={bin.pending} onClick={() => bin.run(true)}>Restore</Button>
+          </span>
+        </InlineNotice>
+      )}
+      {bin.error && <InlineNotice tone="danger">{bin.error}</InlineNotice>}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">

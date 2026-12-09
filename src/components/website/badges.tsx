@@ -6,8 +6,12 @@ export const STATUSES: { value: WebsiteEnquiryStatus; label: string }[] = [
   { value: "new", label: "New" },
   { value: "contacted", label: "Contacted" },
   { value: "qualified", label: "Qualified" },
+  { value: "quoted", label: "Quoted" },
+  { value: "follow_up", label: "Follow-up" },
   { value: "won", label: "Won" },
   { value: "lost", label: "Lost" },
+  { value: "not_a_fit", label: "Not a fit" },
+  { value: "duplicate", label: "Duplicate" },
   { value: "spam", label: "Spam" },
 ];
 
@@ -16,8 +20,12 @@ const TONE: Record<WebsiteEnquiryStatus, "accent" | "info" | "second" | "positiv
   new: "accent",
   contacted: "info",
   qualified: "second",
+  quoted: "info",
+  follow_up: "second",
   won: "positive",
   lost: "neutral",
+  not_a_fit: "neutral",
+  duplicate: "neutral",
   spam: "danger",
 };
 

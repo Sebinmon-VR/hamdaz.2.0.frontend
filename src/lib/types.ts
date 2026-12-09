@@ -5206,7 +5206,7 @@ export interface MailWatchTestTaskOut {
 
 /* ── website enquiries (the contact form on hamdaz.com) ──────────────── */
 
-export type WebsiteEnquiryStatus = "new" | "contacted" | "qualified" | "won" | "lost" | "spam";
+export type WebsiteEnquiryStatus = "new" | "contacted" | "qualified" | "quoted" | "follow_up" | "won" | "lost" | "not_a_fit" | "duplicate" | "spam";
 
 export interface WebsitePersonOut {
   id: string;
@@ -5231,8 +5231,8 @@ export interface WebsiteEnquirySummaryOut {
 export interface WebsiteEnquiryPage {
   enquiries: WebsiteEnquirySummaryOut[];
   total: number;
-  /** Per status, whatever the filter — what the filter's own labels show. */
-  counts: Record<WebsiteEnquiryStatus, number>;
+  /** Per status, whatever the filter — what the filter's own labels show; `deleted` is the bin. */
+  counts: Record<WebsiteEnquiryStatus, number> & { deleted?: number };
 }
 
 export interface WebsiteEnquiryOut extends WebsiteEnquirySummaryOut {
@@ -5249,6 +5249,9 @@ export interface WebsiteEnquiryOut extends WebsiteEnquirySummaryOut {
   handled_at: string | null;
   handled_by: WebsitePersonOut | null;
   updated_at: string;
+  /** In the bin since then, put there by them; null while on the list. */
+  deleted_at?: string | null;
+  deleted_by?: WebsitePersonOut | null;
 }
 
 export interface WebsiteEnquiryUpdateIn {

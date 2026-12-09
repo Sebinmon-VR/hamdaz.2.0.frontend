@@ -4,8 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
-import { BellRing, Globe } from "lucide-react";
-import { withQuery } from "@/lib/api";
+import { BellRing, Globe, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { api, withQuery } from "@/lib/api";
 import { dateTime, relative } from "@/lib/format";
 import { useDebounced } from "@/lib/hooks";
 import type { WebsiteEnquiryPage, WebsiteEnquirySettingsOut, WebsiteEnquiryStatus } from "@/lib/types";
@@ -14,9 +14,11 @@ import { PillRail, SearchInput } from "@/components/ui/controls";
 import { Empty, ErrorState, RowsSkeleton } from "@/components/ui/feedback";
 import { STATUSES, StatusBadge } from "@/components/website/badges";
 import { SETTINGS_KEY, WhoIsTold } from "@/components/website/WhoIsTold";
+import { AddEnquiry } from "@/components/website/AddEnquiry";
 import { Btn } from "@/components/payroll/ui";
 
-type Filter = WebsiteEnquiryStatus | "all";
+/** "deleted" is the bin: deleted enquiries, kept until restored. */
+type Filter = WebsiteEnquiryStatus | "all" | "deleted";
 
 /**
  * What came in through the contact form on hamdaz.com, newest first.
@@ -31,18 +33,26 @@ export default function WebsiteEnquiriesPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [telling, setTelling] = useState(false);
+  const [adding, setAdding] = useState(false);
   const q = useDebounced(search.trim());
   const told = useSWR<WebsiteEnquirySettingsOut>(SETTINGS_KEY);
   const toldCount = told.data?.recipient_ids.length;
 
   const key = withQuery("/website-enquiries", {
-    status: filter === "all" ? undefined : filter,
+    status: filter === "all" || filter === "deleted" ? undefined : filter,
+    bin: filter === "deleted" ? true : undefined,
     q: q || undefined,
     limit: 200,
   });
   const { data, error, isLoading, mutate } = useSWR<WebsiteEnquiryPage>(key, { revalidateOnFocus: true });
 
-  const total = data ? Object.values(data.counts).reduce((a, b) => a + b, 0) : undefined;
+  const total = data ? Object.entries(data.counts).reduce((a, [k, n]) => (k === "deleted" ? a : a + n), 0) : undefined;
+  const binned = filter === "deleted";
+  // To the bin, or back out of it; the row leaves this view either way.
+  async function move(id: string) {
+    await (binned ? api.post(`/website-enquiries/${id}/restore`) : api.del(`/website-enquiries/${id}`));
+    await mutate();
+  }
   const rows = data?.enquiries ?? [];
 
   return (
@@ -51,13 +61,17 @@ export default function WebsiteEnquiriesPage() {
         eyebrow="Sales"
         title="Website enquiries"
         count={total}
-        lead="Messages from the contact form on hamdaz.com. Take one on, then move it along."
+        lead="Messages from the contact form on hamdaz.com, and any added by hand. Take one on, then move it along."
         actions={
+          <>
+          <Btn icon={Plus} onClick={() => setAdding(true)}>Add enquiry</Btn>
           <Btn icon={BellRing} onClick={() => setTelling(true)} className={toldCount === 0 ? "text-warn!" : undefined}>
             Who&apos;s told{toldCount === undefined ? "" : toldCount === 0 ? " · nobody" : ` · ${toldCount}`}
           </Btn>
+          </>
         }
       />
+      <AddEnquiry open={adding} onClose={() => setAdding(false)} onAdded={() => mutate()} />
       <WhoIsTold
         open={telling}
         onClose={() => {
@@ -73,6 +87,7 @@ export default function WebsiteEnquiriesPage() {
           options={[
             { value: "all", label: "Everything", count: total },
             ...STATUSES.map((s) => ({ value: s.value, label: s.label, count: data?.counts[s.value] })),
+            { value: "deleted", label: "Deleted", count: data?.counts.deleted },
           ]}
         />
         <SearchInput
@@ -92,9 +107,11 @@ export default function WebsiteEnquiriesPage() {
           <div className="p-6">
             <Empty
               icon={Globe}
-              title={q || filter !== "all" ? "Nothing matches" : "No enquiries yet"}
+              title={binned ? "The bin is empty" : q || filter !== "all" ? "Nothing matches" : "No enquiries yet"}
               body={
-                q || filter !== "all"
+                binned
+                  ? "Deleted enquiries wait here until somebody restores them."
+                  : q || filter !== "all"
                   ? "Nothing in this filter."
                   : "Messages sent through the contact form on hamdaz.com arrive here, and everyone who can see this page is told."
               }
@@ -105,7 +122,7 @@ export default function WebsiteEnquiriesPage() {
             <table className="w-full min-w-[860px] border-collapse">
               <thead>
                 <tr className="border-b border-line bg-panel-2">
-                  {["Received", "From", "Company", "Interested in", "Status", "Assigned"].map((h) => (
+                  {["Received", "From", "Company", "Interested in", "Status", "Assigned", ""].map((h) => (
                     <th key={h} className="micro px-5 py-2 text-left font-medium text-ink-4">
                       {h}
                     </th>
@@ -141,6 +158,17 @@ export default function WebsiteEnquiriesPage() {
                       <StatusBadge status={e.status} />
                     </td>
                     <td className="px-5 py-2.5 text-[12.5px] text-ink-2">{e.assigned_to?.name ?? "—"}</td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        title={binned ? "Restore" : "Delete (to the bin)"}
+                        aria-label={binned ? `Restore ${e.name}` : `Delete ${e.name}`}
+                        onClick={(ev) => { ev.stopPropagation(); void move(e.id); }}
+                        className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-ink-4 hover:bg-panel-3 hover:text-ink"
+                      >
+                        {binned ? <><RotateCcw className="size-3.5" /> Restore</> : <Trash2 className="size-3.5" />}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
