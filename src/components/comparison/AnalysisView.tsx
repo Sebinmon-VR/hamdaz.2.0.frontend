@@ -9,7 +9,7 @@ import {
   Split,
   Trophy,
 } from "lucide-react";
-import { money, num, percent } from "@/lib/format";
+import { money, num, percent, zohoRateText } from "@/lib/format";
 import type { Analysis } from "@/lib/types";
 import { Badge, Panel, Meta, PanelHead, RampBar, Stat } from "@/components/ui/primitives";
 import { PillRail } from "@/components/ui/controls";
@@ -278,7 +278,8 @@ function Suppliers({ analysis }: { analysis: Analysis }) {
                   )}
                   {supplier.converted && (
                     <Badge tone="info">
-                      {supplier.currency} at {supplier.fx_rate}
+                      {zohoRateText(supplier.currency, currency, supplier.fx_rate) ??
+                        `${supplier.currency} at ${supplier.fx_rate}`}
                     </Badge>
                   )}
                   {supplier.total_mismatch !== null && (

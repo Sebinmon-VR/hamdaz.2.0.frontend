@@ -598,6 +598,32 @@ export function pricePlaces(currency: string): number {
 }
 
 /**
+ * The rate between an offer's currency and the quote's, said the way Zoho
+ * Books says it: against AED, its base — "1 USD = 3.672501 AED".
+ *
+ * An offer's rate is stored as one of *its* currency in the quote's, so an
+ * AED offer on a USD quote holds 0.27229400. Shown like that it reads as a
+ * different rate from the 3.672501 on Zoho's own screen, when it is the same
+ * one turned over. `rate` is that stored figure; null when there is none.
+ */
+export function zohoRateText(
+  offerCurrency: string | null | undefined,
+  quoteCurrency: string | null | undefined,
+  rate: string | number | null | undefined,
+): string | null {
+  const theirs = (offerCurrency ?? "").toUpperCase();
+  const ours = (quoteCurrency ?? "").toUpperCase();
+  const stored = rate === null || rate === undefined ? "" : String(rate).trim();
+  if (!theirs || !ours || theirs === ours || !stored || isZero(stored)) return null;
+  if (theirs === "AED") {
+    // Zoho states a rate to six places.
+    const inverse = divideExact("1", stored, 6);
+    return inverse === null ? null : `1 ${ours} = ${decimal(inverse, { min: 0 })} AED`;
+  }
+  return `1 ${theirs} = ${decimal(stored, { min: 0 })} ${ours}`;
+}
+
+/**
  * A selling price built the way Zoho Books builds one: the margin goes on in
  * the supplier's currency, the price is rounded there to Zoho's precision for
  * that currency (`pricePlaces`) —

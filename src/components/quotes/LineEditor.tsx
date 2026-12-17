@@ -61,6 +61,20 @@ interface LandedPart {
   own?: boolean;
 }
 
+/**
+ * The AED figure a cost was typed as: cost × Zoho's rate, when that comes to
+ * a whole fils — which is what a cost typed in AED is stored as (AED ÷ the
+ * rate, to eight places). Null for a cost typed in the quote's own currency.
+ * Mirrors the server's `_typed_in_base`.
+ */
+function typedInTheirs(cost: string, fx: string): string | null {
+  const base = multiplyExact(cost, fx);
+  const fils = base === null ? null : roundExact(base, 2);
+  const drift = base === null || fils === null ? null : subExact(base, fils);
+  if (fils === null || drift === null || isZero(fils)) return null;
+  return Math.abs(Number(drift)) <= 0.000001 ? fils : null;
+}
+
 /** A figure to the cent, with thousands, or a dash. */
 function cents(value: string | null | undefined): string {
   return value === null || value === undefined || value === ""
@@ -306,9 +320,10 @@ export function LineEditor({
    * still at its supplier's price: the landed cost in AED (their price plus the
    * line's charges converted back), the margin on it, rounded to the fils, then
    * ÷ Zoho's rate to the cent — as Zoho converts an AED item price on a USD
-   * estimate. The server says which lines, and at what rate (`zoho_fx`). Null
-   * when the line was typed by hand or its cost changed; it is then priced on
-   * its cost, as above. Mirrors the server's `zoho_price`.
+   * estimate. The server says which lines, and at what rate (`zoho_fx`). The
+   * same when the cost was typed in AED (`setCostTheirs`). Null when the line
+   * was added by hand or its cost typed in the quote's currency; it is then
+   * priced on its cost, as above. Mirrors the server's `zoho_price`.
    */
   function zohoOrderPrice(line: QuoteLineDraft, percent: string): string | null {
     const unit = line.supplier_unit_price;
@@ -323,12 +338,54 @@ export function LineEditor({
       const drift = converted === null ? null : subExact(converted, cost);
       return drift !== null && isZero(drift);
     });
-    if (!stillTheirs) return null;
-    const charges = subExact(landedCostOf(line), cost);
+    const base = stillTheirs ? unit : typedInTheirs(cost, fx);
+    if (!base) return null;
+    const charges = chargesEach(line, cost, stillTheirs);
     const chargesTheirs = charges === null ? null : multiplyExact(charges, fx);
-    const landed = chargesTheirs === null ? null : sumExact([unit, chargesTheirs]);
+    const landed = chargesTheirs === null ? null : sumExact([base, chargesTheirs]);
     const sell = landed === null ? null : rateFromMargin(landed, percent, pricePlaces(theirs));
     return sell === null ? null : divideExact(sell, fx, pricePlaces(currency));
+  }
+
+  /**
+   * A line's landing costs per unit, in the quote's currency. The server
+   * keeps a landed cost to six places and a cost to eight, so a line with no
+   * charges can differ by the rounding alone: under one step is nothing.
+   * `exact` is false for a cost typed since the last save — the saved figures
+   * were then worked out on a cost up to half a cent away, and the charges
+   * are taken from the line's own factor instead.
+   */
+  function chargesEach(line: QuoteLineDraft, cost: string, exact: boolean): string | null {
+    const saved = exact ? null : savedLanded(line);
+    if (saved) {
+      if (saved.parts.length === 0) return "0";
+      const over = saved.uplift?.trim() ? subExact(saved.uplift, "1") : null;
+      return over === null ? null : multiplyExact(cost, over);
+    }
+    const charges = subExact(landedCostOf(line), cost);
+    return charges !== null && Math.abs(Number(charges)) < 0.000001 ? "0" : charges;
+  }
+
+  /**
+   * Typing a line's cost in AED, on a quote in another currency. AED 4,889
+   * typed as USD 1,331.24 priced at 1,664.05, a cent under Zoho's 1,664.06
+   * (QT-002004): the dollars were already cut to the cent. So the AED figure
+   * is what is typed; the cost is that ÷ Zoho's rate to eight places, and the
+   * selling price is worked out in AED first at the margin the line had.
+   */
+  function setCostTheirs(line: QuoteLineDraft, text: string, percent: string) {
+    const typed = text.trim();
+    const fx = line.zoho_fx;
+    if (!fx || !/^\d*\.?\d+$/.test(typed) || isZero(typed)) return;
+    const cost = divideExact(typed, fx, 8);
+    if (cost === null) return;
+    const change: Partial<QuoteLineDraft> = { cost_rate: cost };
+    const margin = percent.trim() || targetMargin?.trim() || "";
+    if (mode === "percent" && /^\d*\.?\d+$/.test(margin) && Number(margin) < 100) {
+      const rate = priceAtMargin({ ...line, ...change }, margin);
+      if (rate) change.rate = rate;
+    }
+    patch(line.key, change);
   }
 
   /**
@@ -556,6 +613,7 @@ export function LineEditor({
                     onToggle={() => setExpanded(expanded === line.key ? null : line.key)}
                     onPatch={(change) => patch(line.key, change)}
                     onConvert={(text) => convertUnits(line, text)}
+                    onCostTheirs={(text, percent) => setCostTheirs(line, text, percent)}
                     onRemove={() => remove(line.key)}
                     onMove={(by) => move(line.key, by)}
                     onComment={onComment ? () => onComment(line) : undefined}
@@ -665,6 +723,7 @@ function SheetRow({
   onToggle,
   onPatch,
   onConvert,
+  onCostTheirs,
   onRemove,
   onMove,
   onComment,
@@ -689,6 +748,8 @@ function SheetRow({
   onToggle: () => void;
   onPatch: (change: Partial<QuoteLineDraft>) => void;
   onConvert: (text: string) => void;
+  /** The cost typed in the supplier's currency, and the margin to keep. */
+  onCostTheirs: (text: string, percent: string) => void;
   onRemove: () => void;
   onMove: (by: number) => void;
   onComment?: () => void;
@@ -717,6 +778,24 @@ function SheetRow({
   // the way to "2,900" is not reformatted out from under the cursor.
   const [landedTyping, setLandedTyping] = useState<string | null>(null);
   const [totalTyping, setTotalTyping] = useState<string | null>(null);
+
+  // A line bought in AED on a quote in another currency: its cost can be
+  // typed in AED, and is then priced in AED first, as Zoho prices it. The
+  // margin the line had when the typing began is the one every keystroke
+  // reprices at, so it does not drift through the half-typed figures.
+  const theirs = line.supplier_currency?.toUpperCase() ?? "";
+  const fxTheirs = line.zoho_fx?.trim() || null;
+  const [theirsTyping, setTheirsTyping] = useState<{ text: string; percent: string } | null>(null);
+  const costInTheirs =
+    fxTheirs && !noCost
+      ? (typedInTheirs(line.cost_rate!, fxTheirs) ??
+        roundExact(multiplyExact(line.cost_rate!, fxTheirs) ?? "", 2))
+      : null;
+  function setCostInTheirs(text: string) {
+    const percent = theirsTyping?.percent ?? (mode === "percent" ? marginText : "");
+    setTheirsTyping({ text, percent });
+    onCostTheirs(text, percent);
+  }
 
   /** Typing the landed cost sets the cost price: cost = landed ÷ (landed ÷ goods). */
   function setLanded(text: string) {
@@ -950,6 +1029,32 @@ function SheetRow({
                     onChange={(e) => onPatch({ discount: e.target.value })}
                   />
                 </Field>
+                {fxTheirs && theirs && (
+                  <Field
+                    label={`Cost in ${theirs}`}
+                    className="sm:col-span-2"
+                    hint={`Type the cost in ${theirs}, not in ${currency}. Zoho's rate: 1 ${currency} = ${decimal(fxTheirs, { min: 0 })} ${theirs}. The selling price is worked out in ${theirs} first, then converted, as Zoho does it.`}
+                  >
+                    <span className="flex items-center gap-2 text-[12.5px] text-ink-3">
+                      <span className="shrink-0">{theirs}</span>
+                      <Input
+                        value={theirsTyping?.text ?? costInTheirs ?? ""}
+                        disabled={!editable}
+                        inputMode="decimal"
+                        className="tnum w-36 text-right"
+                        placeholder="0.00"
+                        aria-label={`Cost price per unit in ${theirs}`}
+                        onChange={(e) => setCostInTheirs(e.target.value)}
+                        onBlur={() => setTheirsTyping(null)}
+                      />
+                      {!noCost && (
+                        <span className="shrink-0">
+                          = {currency} {decimal(roundExact(line.cost_rate!, 4) ?? line.cost_rate!)}
+                        </span>
+                      )}
+                    </span>
+                  </Field>
+                )}
                 {line.supplier_unit && (
                   <Field
                     label="Supplier's unit"

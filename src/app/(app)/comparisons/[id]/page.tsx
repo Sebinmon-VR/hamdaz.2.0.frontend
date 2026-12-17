@@ -5,7 +5,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { Download, FileText, PenLine } from "lucide-react";
 import { files } from "@/lib/api";
-import { date, dateTime, money, relative } from "@/lib/format";
+import { date, dateTime, money, relative, zohoRateText } from "@/lib/format";
 import type { ComparisonOut } from "@/lib/types";
 import { Badge, Panel, Meta, PageHead, PanelHead } from "@/components/ui/primitives";
 import { PanelSkeleton, Empty, ErrorState, InlineNotice } from "@/components/ui/feedback";
@@ -91,7 +91,8 @@ export default function ComparisonPage({ params }: { params: Promise<{ id: strin
                       </Badge>
                       {quote.currency !== data.currency && (
                         <Badge tone="info">
-                          {quote.currency} at {quote.fx_rate}
+                          {zohoRateText(quote.currency, data.currency, quote.fx_rate) ??
+                            `${quote.currency} at ${quote.fx_rate}`}
                         </Badge>
                       )}
                       <Badge>{quote.items.length} lines</Badge>

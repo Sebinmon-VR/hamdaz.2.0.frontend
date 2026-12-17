@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
-import { CURRENCIES } from "@/lib/format";
+import { CURRENCIES, zohoRateText } from "@/lib/format";
 import { useAction } from "@/lib/hooks";
 import type { QuoteIn, SupplierChargeIn, SupplierQuoteRow } from "@/lib/types";
 import { Button, Field, Input, Select, Textarea } from "@/components/ui/controls";
@@ -317,14 +317,14 @@ export function SupplierQuoteEditor({
               figure, so the quote is costed at it too. None at all when the
               offer is in the quote's own currency. */}
           <Field
-            label={foreign ? `Zoho rate (1 ${head.currency} in ${quoteCurrency})` : "Exchange rate"}
+            label={foreign ? "Zoho rate" : "Exchange rate"}
           >
             <Input
               value={
                 !foreign
                   ? `None — both in ${quoteCurrency}`
                   : row && head.currency === row.currency && head.fx_rate !== "1"
-                    ? head.fx_rate
+                    ? (zohoRateText(head.currency, quoteCurrency, head.fx_rate) ?? head.fx_rate)
                     : "Read from Zoho on save"
               }
               disabled

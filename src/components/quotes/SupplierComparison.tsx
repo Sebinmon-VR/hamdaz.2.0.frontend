@@ -12,7 +12,7 @@ import {
   Trash2,
   Trophy,
 } from "lucide-react";
-import { money, num, percent } from "@/lib/format";
+import { money, num, percent, zohoRateText } from "@/lib/format";
 import type { AnalysisGroup, AnalysisSupplier, QuoteComparison } from "@/lib/types";
 import { Badge, Panel, PanelHead } from "@/components/ui/primitives";
 import { Button, Field, Input } from "@/components/ui/controls";
@@ -381,8 +381,12 @@ function SupplierColumn({
           {/* Converted from their own currency. Without this the total looks
               native and two columns look directly comparable when they are not. */}
           {supplier.converted && (
-            <Badge tone="info" title={`Converted at ${supplier.fx_rate}`}>
-              from {supplier.currency} @ {supplier.fx_rate}
+            <Badge
+              tone="info"
+              title={`Converted at Zoho's rate. Stored as 1 ${supplier.currency} = ${supplier.fx_rate} ${currency}.`}
+            >
+              from {supplier.currency} ·{" "}
+              {zohoRateText(supplier.currency, currency, supplier.fx_rate) ?? `@ ${supplier.fx_rate}`}
             </Badge>
           )}
           {gaps > 0 && <Badge tone="warn">{gaps} line{gaps === 1 ? "" : "s"} missing</Badge>}
