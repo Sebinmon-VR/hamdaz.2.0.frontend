@@ -5309,6 +5309,33 @@ export interface QuoteWatchLookBack {
   failed: string | null;
 }
 
+/** The chosen people only (testing), the person each quote is for, or both. */
+export type QuoteWatchSendMode = "chosen" | "owner" | "both";
+
+export interface QuoteWatchPerson {
+  email: string;
+  name: string;
+}
+
+export interface QuoteWatchTeam {
+  slug: string;
+  name: string;
+}
+
+export interface QuoteWatchDelivery {
+  mode: QuoteWatchSendMode;
+  people: QuoteWatchPerson[];
+  teams: QuoteWatchTeam[];
+  /** People quotes are for get only those found after this. */
+  owners_from: string | null;
+  /** The team's members who get the quotes for their own tasks ("Each person"). */
+  owners?: QuoteWatchPerson[];
+  /** Not sent their own quotes: the team's manager, managers and super users. */
+  left_out?: QuoteWatchPerson[];
+  /** Would get quotes, but IT Support doesn't read their chat. */
+  unheard: QuoteWatchPerson[];
+}
+
 export interface QuoteWatchSettingsOut {
   enabled: boolean;
   use_model: boolean;
@@ -5322,8 +5349,13 @@ export interface QuoteWatchSettingsOut {
   members: { email: string; name: string }[];
   /** Who gets the Teams messages now, by name. */
   send_to_name: string | null;
-  /** While testing, every message goes to send_to only. */
+  /** Only the chosen people get the quotes (testing). */
   test_only: boolean;
+  /** Who gets each quote in Teams. */
+  delivery: QuoteWatchDelivery | null;
+  /** To choose from: every active person, and the teams. */
+  people_options: QuoteWatchPerson[];
+  team_options: QuoteWatchTeam[];
   counts: Partial<Record<QuoteMailKind, number>>;
   look_back: QuoteWatchLookBack | null;
   max_look_back_days: number;

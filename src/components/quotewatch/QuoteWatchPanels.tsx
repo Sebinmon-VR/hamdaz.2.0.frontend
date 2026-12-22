@@ -17,6 +17,7 @@ import type {
   QuoteWatchOffer,
   QuoteWatchSettingsOut,
   QuoteWatchVerdict,
+  QuoteWatchSendMode,
 } from "@/lib/types";
 import { Badge, Panel, type Tone } from "@/components/ui/primitives";
 import { Button, Field, LinkButton, PillRail, Select, Toggle } from "@/components/ui/controls";
@@ -47,7 +48,122 @@ function nameOf(data: QuoteWatchSettingsOut | undefined, email: string | null | 
   if (!email) return "";
   const low = email.toLowerCase();
   if (data && low === data.send_to.toLowerCase() && data.send_to_name) return data.send_to_name;
-  return data?.members.find((p) => p.email === low)?.name ?? inboxName(low);
+  return (
+    data?.members.find((p) => p.email === low)?.name ??
+    data?.people_options?.find((p) => p.email === low)?.name ??
+    inboxName(low)
+  );
+}
+
+/** "Haleema, Sebin": who a quote was sent to, by first name. */
+function sentTo(data: QuoteWatchSettingsOut | undefined, emails: string | null | undefined): string {
+  return (emails ?? "")
+    .split(",")
+    .filter(Boolean)
+    .map((e) => nameOf(data, e).split(" ")[0])
+    .join(", ");
+}
+
+const MODES: { value: QuoteWatchSendMode; label: string }[] = [
+  { value: "chosen", label: "Only chosen people" },
+  { value: "owner", label: "Each person" },
+  { value: "both", label: "Each person + chosen" },
+];
+
+const MODE_HINT: Record<QuoteWatchSendMode, string> = {
+  chosen: "Only the people and teams below get the quotes. Nobody else is told: use this for testing.",
+  owner:
+    "Each quote goes to the person whose task it is; a quote with no task goes to the person it was mailed to. Managers and super users are not sent theirs.",
+  both: "Each quote goes to the person it is for, and a copy to the people and teams below. Managers and super users are not sent theirs, unless chosen.",
+};
+
+type SettingsChange = {
+  enabled?: boolean;
+  use_model?: boolean;
+  send_mode?: QuoteWatchSendMode;
+  send_people?: string[];
+  send_teams?: string[];
+};
+
+/** The chosen people and teams: chips to take off, two lists to add from. */
+function ChosenPeople({
+  data,
+  disabled,
+  onChange,
+}: {
+  data: QuoteWatchSettingsOut;
+  disabled: boolean;
+  onChange: (change: SettingsChange) => void;
+}) {
+  const d = data.delivery!;
+  const people = d.people.map((p) => p.email);
+  const teams = d.teams.map((t) => t.slug);
+  const chip = "inline-flex items-center gap-1 rounded-full border border-line bg-panel-2 py-0.5 pl-2.5 pr-1 text-[12px]";
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {d.people.map((p) => (
+        <span key={p.email} className={chip} title={p.email}>
+          {p.name}
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange({ send_people: people.filter((e) => e !== p.email) })}
+            className="rounded-full px-1 text-ink-4 hover:text-ink"
+            aria-label={`Take ${p.name} off`}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      {d.teams.map((t) => (
+        <span key={t.slug} className={chip}>
+          {t.name} <span className="text-ink-4">(team)</span>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange({ send_teams: teams.filter((s) => s !== t.slug) })}
+            className="rounded-full px-1 text-ink-4 hover:text-ink"
+            aria-label={`Take the ${t.name} team off`}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      {!d.people.length && !d.teams.length && <span className="text-warn">Nobody yet.</span>}
+      <select
+        value=""
+        disabled={disabled}
+        onChange={(e) => e.target.value && onChange({ send_people: [...people, e.target.value] })}
+        className="h-7 rounded-full border border-line bg-panel px-2.5 text-[12px] text-ink-3"
+        aria-label="Add a person"
+      >
+        <option value="">+ Person</option>
+        {data.people_options
+          .filter((p) => !people.includes(p.email))
+          .map((p) => (
+            <option key={p.email} value={p.email}>
+              {p.name}
+            </option>
+          ))}
+      </select>
+      <select
+        value=""
+        disabled={disabled}
+        onChange={(e) => e.target.value && onChange({ send_teams: [...teams, e.target.value] })}
+        className="h-7 rounded-full border border-line bg-panel px-2.5 text-[12px] text-ink-3"
+        aria-label="Add a team"
+      >
+        <option value="">+ Team</option>
+        {data.team_options
+          .filter((t) => !teams.includes(t.slug))
+          .map((t) => (
+            <option key={t.slug} value={t.slug}>
+              {t.name}
+            </option>
+          ))}
+      </select>
+    </div>
+  );
 }
 
 /** The settings; checked every few seconds while a look back runs. */
@@ -74,7 +190,7 @@ function Fact({ label, value, title }: { label: string; value: string; title?: s
 export function SettingsPanel() {
   const { data, error, isLoading, mutate } = useQuoteWatch();
   const [more, setMore] = useState(false);
-  const save = useAction(async (changes: { enabled?: boolean; use_model?: boolean }) => {
+  const save = useAction(async (changes: SettingsChange) => {
     const out = await api.patch<QuoteWatchSettingsOut>(SETTINGS_KEY, changes);
     await mutate(out, { revalidate: false });
   });
@@ -96,8 +212,32 @@ export function SettingsPanel() {
   if (!data) return null;
 
   const inboxes = data.mailboxes.length;
-  const to = nameOf(data, data.send_to);
+  const d = data.delivery;
+  const mode: QuoteWatchSendMode = d?.mode ?? "chosen";
+  const chosenNames = [...(d?.people.map((p) => p.name) ?? []), ...(d?.teams.map((t) => `the ${t.name} team`) ?? [])];
+  const who =
+    mode === "chosen"
+      ? chosenNames.join(", ") || "nobody yet"
+      : mode === "owner"
+      ? "the person it is for"
+      : `the person it is for, and ${chosenNames.join(", ") || "nobody else"}`;
   const names = data.members.map((p) => p.name);
+  const owners = (d?.owners ?? data.members).map((p) => p.name);
+  const leftOut = (d?.left_out ?? []).map((p) => p.name);
+  const setMode = (next: QuoteWatchSendMode) => {
+    if (next === mode) return;
+    if (
+      next !== "chosen" &&
+      !window.confirm(
+        "Send each quote to the person it is for, from IT Support in Teams?\n\n" +
+          `From now on ${owners.join(", ")} get the quotes for their tasks and can make the draft costing. ` +
+          (leftOut.length ? `${leftOut.join(", ")} are not sent theirs (managers and super users). ` : "") +
+          "Quotes found before now are not sent to them."
+      )
+    )
+      return;
+    save.run({ send_mode: next });
+  };
   return (
     <Panel className="divide-y divide-line p-0">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
@@ -107,7 +247,7 @@ export function SettingsPanel() {
           onChange={(enabled) => {
             if (
               enabled &&
-              !window.confirm(`Start checking the ${inboxes} Presale inboxes now? Each quote found goes to ${to} in Teams.`)
+              !window.confirm(`Start checking the ${inboxes} Presale inboxes now? Each quote found goes to ${who} in Teams.`)
             )
               return;
             save.run({ enabled });
@@ -126,20 +266,49 @@ export function SettingsPanel() {
       </div>
       <dl className="space-y-1.5 px-4 py-3 text-[12.5px]">
         <div className="flex gap-3">
-          <dt className="w-40 shrink-0 text-ink-4">Results go to</dt>
-          <dd className="min-w-0">
-            <span className="font-medium">{to}</span>
-            <span className="text-ink-3"> ({data.send_to}), in Teams from IT Support</span>
-            {data.test_only && <Badge className="ml-2" tone="warn">Test: only {to.split(" ")[0]}</Badge>}
+          <dt className="w-40 shrink-0 pt-1.5 text-ink-4">Who gets the quotes</dt>
+          <dd className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <PillRail options={MODES} value={mode} onChange={setMode} className="w-fit" />
+              {mode === "chosen" && <Badge tone="warn">Testing</Badge>}
+            </div>
+            <p className="text-ink-3">{MODE_HINT[mode]} In Teams, from IT Support, one quote at a time.</p>
           </dd>
         </div>
-        <div className="flex gap-3">
-          <dt className="w-40 shrink-0 text-ink-4">{data.test_only ? "After testing" : "Who is told"}</dt>
-          <dd className="min-w-0 text-ink-3">
-            The person whose task the quote is for; a quote with no task goes to the person it was mailed to.
-            {data.test_only ? " Nobody else is told while testing." : ""}
-          </dd>
-        </div>
+        {d && mode !== "chosen" && (
+          <div className="flex gap-3">
+            <dt className="w-40 shrink-0 text-ink-4">Each person</dt>
+            <dd className="min-w-0 text-ink-2">
+              {owners.join(", ") || "Nobody"}
+              {leftOut.length > 0 && (
+                <span className="text-ink-4"> · not managers or super users: {leftOut.join(", ")}</span>
+              )}
+            </dd>
+          </div>
+        )}
+        {d && mode !== "owner" && (
+          <div className="flex gap-3">
+            <dt className="w-40 shrink-0 pt-1 text-ink-4">{mode === "both" ? "Copies to" : "Chosen people"}</dt>
+            <dd className="min-w-0">
+              <ChosenPeople data={data} disabled={save.pending} onChange={(change) => save.run(change)} />
+            </dd>
+          </div>
+        )}
+        {d && d.unheard.length > 0 && (
+          <div className="flex gap-3">
+            <dt className="w-40 shrink-0 text-ink-4" />
+            <dd className="min-w-0">
+              <InlineNotice tone="warn">
+                IT Support doesn&apos;t read {d.unheard.map((p) => p.name).join(", ")}&apos;s chat, so they get no
+                quotes: they couldn&apos;t answer. Add them on the{" "}
+                <Link href="/admin/it-support" className="underline">
+                  IT Support agent
+                </Link>{" "}
+                page.
+              </InlineNotice>
+            </dd>
+          </div>
+        )}
         <div className="flex gap-3">
           <dt className="w-40 shrink-0 text-ink-4">Inboxes checked</dt>
           <dd className="min-w-0 text-ink-2">{names.join(", ") || "Nobody"}</dd>
@@ -147,8 +316,8 @@ export function SettingsPanel() {
         <div className="flex gap-3">
           <dt className="w-40 shrink-0 text-ink-4">Costing</dt>
           <dd className="min-w-0 text-ink-3">
-            Made only when {data.test_only ? to.split(" ")[0] : "the person asked"} says yes in Teams, as a draft;
-            never sent for approval.
+            Made only when somebody who got the quote says yes in Teams, in their name, as a draft; never sent for
+            approval. A second yes for the same task is told the first one&apos;s draft exists.
           </dd>
         </div>
       </dl>
@@ -256,7 +425,7 @@ export function LookBackPanel({ onDone }: { onDone?: () => void }) {
           </Select>
         </Field>
         <div className="pb-1.5">
-          <Toggle checked={notify} onChange={setNotify} label="Send what it finds to my Teams" />
+          <Toggle checked={notify} onChange={setNotify} label="Send what it finds to the chosen people" />
         </div>
         <Button
           variant="accent"
@@ -334,7 +503,7 @@ function TeamsCell({ m, to }: { m: QuoteWatchMailOut; to: string }) {
   if (m.teams_sent_at) {
     return (
       <span className="text-[12px] text-positive" title={`${m.teams_to ?? ""}, ${uaeDateTime(m.teams_sent_at)}`}>
-        Sent to {to.split(" ")[0] || "Teams"}
+        Sent to {to || "Teams"}
       </span>
     );
   }
@@ -636,7 +805,7 @@ export function MailsPanel({ refreshKey }: { refreshKey: number }) {
                         <PriceCell m={m} />
                       </td>
                       <td className="px-4 py-2">
-                        <TeamsCell m={m} to={nameOf(settings.data, m.teams_to)} />
+                        <TeamsCell m={m} to={sentTo(settings.data, m.teams_to)} />
                       </td>
                     </>
                   ) : (
@@ -729,7 +898,7 @@ function MailModal({ mail, onClose }: { mail: QuoteWatchMailOut | null; onClose:
             label="Teams"
             value={
               m.teams_sent_at
-                ? `Sent to ${m.teams_to ?? ""}, ${uaeDateTime(m.teams_sent_at)}`
+                ? `Sent to ${(m.teams_to ?? "").split(",").join(", ")}, ${uaeDateTime(m.teams_sent_at)}`
                 : m.kind !== "quote"
                 ? "Not a quote: nothing sent"
                 : m.notify
