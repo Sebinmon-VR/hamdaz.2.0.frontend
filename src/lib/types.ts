@@ -5356,6 +5356,8 @@ export interface QuoteWatchSettingsOut {
   /** To choose from: every active person, and the teams. */
   people_options: QuoteWatchPerson[];
   team_options: QuoteWatchTeam[];
+  /** Whose IT Support chats the page shows: everybody sent a quote, and who gets them now. */
+  chat_people?: QuoteWatchPerson[];
   counts: Partial<Record<QuoteMailKind, number>>;
   look_back: QuoteWatchLookBack | null;
   max_look_back_days: number;

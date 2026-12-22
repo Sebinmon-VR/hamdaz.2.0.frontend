@@ -23,6 +23,7 @@ import { Badge, Panel, type Tone } from "@/components/ui/primitives";
 import { Button, Field, LinkButton, PillRail, Select, Toggle } from "@/components/ui/controls";
 import { Empty, ErrorState, InlineNotice, Modal, PanelSkeleton, RowsSkeleton, Spinner } from "@/components/ui/feedback";
 import { uaeDateTime } from "@/components/followups/FollowupBits";
+import { type ChatFocus, ChatViewer } from "@/components/itsupport/ChatViewer";
 
 /* ── labels ──────────────────────────────────────────────────────────── */
 
@@ -55,13 +56,15 @@ function nameOf(data: QuoteWatchSettingsOut | undefined, email: string | null | 
   );
 }
 
-/** "Haleema, Sebin": who a quote was sent to, by first name. */
-function sentTo(data: QuoteWatchSettingsOut | undefined, emails: string | null | undefined): string {
+/** Who a quote was sent to: each email with a first name ("Haleema"). */
+function sentTo(
+  data: QuoteWatchSettingsOut | undefined,
+  emails: string | null | undefined,
+): { email: string; name: string }[] {
   return (emails ?? "")
     .split(",")
     .filter(Boolean)
-    .map((e) => nameOf(data, e).split(" ")[0])
-    .join(", ");
+    .map((e) => ({ email: e.trim().toLowerCase(), name: nameOf(data, e).split(" ")[0] }));
 }
 
 const MODES: { value: QuoteWatchSendMode; label: string }[] = [
@@ -499,11 +502,38 @@ function TaskCell({ m }: { m: QuoteWatchMailOut }) {
   return <span className="text-[12px] text-ink-4">{m.kind === "quote" ? "Not found" : "—"}</span>;
 }
 
-function TeamsCell({ m, to }: { m: QuoteWatchMailOut; to: string }) {
+function TeamsCell({
+  m,
+  to,
+  onOpenChat,
+}: {
+  m: QuoteWatchMailOut;
+  to: { email: string; name: string }[];
+  onOpenChat?: (email: string) => void;
+}) {
   if (m.teams_sent_at) {
     return (
       <span className="text-[12px] text-positive" title={`${m.teams_to ?? ""}, ${uaeDateTime(m.teams_sent_at)}`}>
-        Sent to {to || "Teams"}
+        Sent to{" "}
+        {to.length === 0
+          ? "Teams"
+          : to.map((p, i) => (
+              <span key={p.email}>
+                {i > 0 && ", "}
+                {onOpenChat ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenChat(p.email)}
+                    className="underline decoration-dotted underline-offset-2 hover:text-ink"
+                    title={`Show IT Support's chat with ${p.name}`}
+                  >
+                    {p.name}
+                  </button>
+                ) : (
+                  p.name
+                )}
+              </span>
+            ))}
       </span>
     );
   }
@@ -664,7 +694,13 @@ function Th({ children }: { children: string }) {
   return <th className="micro px-4 py-2 text-left font-medium text-ink-4">{children}</th>;
 }
 
-export function MailsPanel({ refreshKey }: { refreshKey: number }) {
+export function MailsPanel({
+  refreshKey,
+  onOpenChat,
+}: {
+  refreshKey: number;
+  onOpenChat?: (email: string) => void;
+}) {
   const settings = useQuoteWatch();
   const [view, setView] = useState<View>("quote");
   const [inbox, setInbox] = useState("");
@@ -763,7 +799,7 @@ export function MailsPanel({ refreshKey }: { refreshKey: number }) {
                 <tr
                   key={m.id}
                   onClick={(ev) => {
-                    if ((ev.target as HTMLElement).closest("a")) return;
+                    if ((ev.target as HTMLElement).closest("a, button")) return;
                     setOpen(m);
                   }}
                   className="cursor-pointer border-b border-line/60 align-top hover:bg-panel-2/60"
@@ -805,7 +841,7 @@ export function MailsPanel({ refreshKey }: { refreshKey: number }) {
                         <PriceCell m={m} />
                       </td>
                       <td className="px-4 py-2">
-                        <TeamsCell m={m} to={sentTo(settings.data, m.teams_to)} />
+                        <TeamsCell m={m} to={sentTo(settings.data, m.teams_to)} onOpenChat={onOpenChat} />
                       </td>
                     </>
                   ) : (
@@ -830,6 +866,23 @@ export function MailsPanel({ refreshKey }: { refreshKey: number }) {
       )}
       <MailModal mail={open} onClose={() => setOpen(null)} />
     </Panel>
+  );
+}
+
+/* ── what IT Support sent, and what they answered ────────────────────── */
+
+/** The chats of the people quotes go to, read-only, as Teams has them. */
+export function QuoteChatsPanel({ focus }: { focus: ChatFocus | null }) {
+  const { data } = useQuoteWatch();
+  if (!data) return null;
+  const people = (data.chat_people ?? []).map((p) => p.email);
+  return (
+    <ChatViewer
+      title="Chats with IT Support"
+      hint="What IT Support sent each person and what they answered, as Teams has it. Read-only: nothing is sent from here."
+      only={people}
+      focus={focus}
+    />
   );
 }
 

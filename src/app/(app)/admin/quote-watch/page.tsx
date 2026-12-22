@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { useSession } from "@/lib/session";
 import { PageHead } from "@/components/ui/primitives";
 import { Empty } from "@/components/ui/feedback";
-import { LookBackPanel, MailsPanel, SettingsPanel } from "@/components/quotewatch/QuoteWatchPanels";
+import type { ChatFocus } from "@/components/itsupport/ChatViewer";
+import { LookBackPanel, MailsPanel, QuoteChatsPanel, SettingsPanel } from "@/components/quotewatch/QuoteWatchPanels";
 
 /**
  * The quote watch, for a super admin: the mail suppliers send to the Presale
@@ -16,6 +17,13 @@ export default function QuoteWatchPage() {
   const session = useSession();
   const [refreshKey, setRefreshKey] = useState(0);
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
+  // A name under "Sent to" opens that person's chat with IT Support below.
+  const [focus, setFocus] = useState<ChatFocus | null>(null);
+  const chatsRef = useRef<HTMLDivElement>(null);
+  const openChat = useCallback((email: string) => {
+    setFocus((f) => ({ email, n: (f?.n ?? 0) + 1 }));
+    chatsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
 
   if (!session.roles.is_super_admin) {
     return (
@@ -35,7 +43,10 @@ export default function QuoteWatchPage() {
       />
       <SettingsPanel />
       <LookBackPanel onDone={refresh} />
-      <MailsPanel refreshKey={refreshKey} />
+      <MailsPanel refreshKey={refreshKey} onOpenChat={openChat} />
+      <div ref={chatsRef} className="scroll-mt-4">
+        <QuoteChatsPanel focus={focus} />
+      </div>
     </div>
   );
 }
