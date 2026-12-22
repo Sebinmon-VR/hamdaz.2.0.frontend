@@ -5286,3 +5286,143 @@ export interface WebsiteEnquirySettingsIn {
   by_email: boolean;
   by_teams: boolean;
 }
+
+/* ── quote watch (Admin > Quote watch) ───────────────────────────────── */
+
+export type QuoteMailKind = "quote" | "regret" | "question" | "reply" | "automatic" | "not_rfq";
+
+export interface QuoteWatchLookBack {
+  running: boolean;
+  days: number;
+  mailboxes: string[];
+  notify: boolean;
+  started_at: string;
+  finished_at: string | null;
+  seen: number;
+  stored: number;
+  quotes: number;
+  already: number;
+  errors: string[];
+  model_cost_usd: number;
+  /** Quotes for a found task whose prices were read and checked after. */
+  priced: number;
+  failed: string | null;
+}
+
+export interface QuoteWatchSettingsOut {
+  enabled: boolean;
+  use_model: boolean;
+  team_slug: string;
+  send_to: string;
+  watch_from: string | null;
+  last_read_at: string | null;
+  last_error: string | null;
+  mailboxes: string[];
+  /** The same people, with their names. */
+  members: { email: string; name: string }[];
+  /** Who gets the Teams messages now, by name. */
+  send_to_name: string | null;
+  /** While testing, every message goes to send_to only. */
+  test_only: boolean;
+  counts: Partial<Record<QuoteMailKind, number>>;
+  look_back: QuoteWatchLookBack | null;
+  max_look_back_days: number;
+}
+
+export interface QuoteWatchCandidate {
+  title: string | null;
+  assignee: string | null;
+  status: string | null;
+  score: number | null;
+  why: string | null;
+}
+
+export interface QuoteWatchMailOut {
+  id: string;
+  received_at: string | null;
+  mailboxes: string[];
+  sender_email: string | null;
+  sender_name: string | null;
+  supplier: string | null;
+  subject: string | null;
+  attachment_names: string[];
+  web_link: string | null;
+  kind: QuoteMailKind;
+  decided_by: string;
+  reason: string | null;
+  confidence: number | null;
+  quote_ref: string | null;
+  refs: string[];
+  matched_item_id: string | null;
+  match_method: string | null;
+  match_score: number | null;
+  match_reason: string | null;
+  task_title: string | null;
+  task_url: string | null;
+  task_assignee: string | null;
+  task_status: string | null;
+  candidates: QuoteWatchCandidate[];
+  owner_email: string | null;
+  model_cost_usd: number;
+  backfill: boolean;
+  notify: boolean;
+  teams_sent_at: string | null;
+  teams_to: string | null;
+  /** Its prices: pending, read or unreadable; null when not read for prices. */
+  offer_state: QuoteWatchOfferState | null;
+  offer_error: string | null;
+  offers: QuoteWatchOffer[];
+  /** The latest "make the costing?" question asked in Teams for its task. */
+  costing: QuoteWatchCosting | null;
+}
+
+export type QuoteWatchOfferState = "pending" | "read" | "unreadable";
+
+/** ok: a second reading agrees; check: something differs; unchecked: sums only. */
+export type QuoteWatchVerdict = "ok" | "check" | "unchecked";
+
+export interface QuoteWatchOfferRow {
+  description: string | null;
+  part_number: string | null;
+  quantity: number | null;
+  unit_price: number | null;
+  line_total: number | null;
+}
+
+export interface QuoteWatchOffer {
+  file_name: string | null;
+  supplier_name: string | null;
+  quote_number: string | null;
+  currency: string | null;
+  before_tax: string | null;
+  tax: number | null;
+  quoted_total: number | null;
+  rows: number;
+  verdict: QuoteWatchVerdict;
+  problems: string[];
+  second_reading: boolean;
+  items: QuoteWatchOfferRow[];
+}
+
+export type QuoteWatchCostingState =
+  | "asked"
+  | "need_margin"
+  | "building"
+  | "built"
+  | "failed"
+  | "declined"
+  | "waiting"
+  | "replaced";
+
+export interface QuoteWatchCosting {
+  state: QuoteWatchCostingState;
+  asked_to: string;
+  asked_at: string;
+  options: number;
+  choice: number | null;
+  supplier: string | null;
+  margin_percent: number | null;
+  reference: string | null;
+  quote_request_id: string | null;
+  error: string | null;
+}
