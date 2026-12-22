@@ -570,6 +570,8 @@ const COSTING: Record<QuoteWatchCostingState, { label: string; tone: Tone }> = {
   declined: { label: "Said no", tone: "neutral" },
   waiting: { label: "Waiting for more", tone: "neutral" },
   replaced: { label: "Asked again", tone: "neutral" },
+  need_task: { label: "Asked which task", tone: "info" },
+  reading: { label: "Reading prices", tone: "info" },
 };
 
 function costingTitle(c: QuoteWatchCosting): string {
@@ -894,6 +896,7 @@ const METHOD: Record<string, string> = {
   short_ref: "The last digits of the tender number in the subject",
   words: "The subject's words match the task title",
   model: "Haiku picked it from tasks with similar words",
+  confirmed: "Confirmed in Teams by the person asked",
 };
 
 function MailModal({ mail, onClose }: { mail: QuoteWatchMailOut | null; onClose: () => void }) {
