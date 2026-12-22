@@ -5450,7 +5450,9 @@ export type QuoteWatchCostingState =
   /** The task wasn't certain: asked which task, and whether to cost it. */
   | "need_task"
   /** The task confirmed in Teams; the quote's files being read. */
-  | "reading";
+  | "reading"
+  /** Its person said "send for approval" in Teams, and it went. */
+  | "submitted";
 
 export interface QuoteWatchCosting {
   state: QuoteWatchCostingState;

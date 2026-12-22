@@ -572,6 +572,7 @@ const COSTING: Record<QuoteWatchCostingState, { label: string; tone: Tone }> = {
   replaced: { label: "Asked again", tone: "neutral" },
   need_task: { label: "Asked which task", tone: "info" },
   reading: { label: "Reading prices", tone: "info" },
+  submitted: { label: "Sent for approval", tone: "positive" },
 };
 
 function costingTitle(c: QuoteWatchCosting): string {
@@ -587,7 +588,7 @@ function CostingLine({ c }: { c: QuoteWatchCosting }) {
   return (
     <span className="inline-flex items-center gap-1.5" title={costingTitle(c)}>
       <Badge tone={meta.tone}>{meta.label}</Badge>
-      {c.state === "built" && c.quote_request_id && (
+      {(c.state === "built" || c.state === "submitted") && c.quote_request_id && (
         <Link
           href={`/quote-requests/${c.quote_request_id}`}
           onClick={(e) => e.stopPropagation()}
