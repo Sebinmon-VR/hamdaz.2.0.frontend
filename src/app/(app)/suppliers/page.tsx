@@ -4,7 +4,7 @@ import { useDeferredValue, useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { Store } from "lucide-react";
 import { api, withQuery } from "@/lib/api";
-import { date } from "@/lib/format";
+import { date, dateTime } from "@/lib/format";
 import { priced, type SupplierChecks, type SupplierItem, type SupplierLibrary } from "@/lib/suppliers";
 import { Badge, PageHead, Panel } from "@/components/ui/primitives";
 import { Button, PillRail, SearchInput } from "@/components/ui/controls";
@@ -56,7 +56,11 @@ export default function SuppliersPage() {
 
   return (
     <div className="space-y-4">
-      <PageHead title="Suppliers" count={library.data?.suppliers.length} />
+      <PageHead
+        title="Suppliers"
+        count={library.data?.suppliers.length}
+        meta={library.data?.last_added ? `Last quote added ${dateTime(library.data.last_added)}` : undefined}
+      />
       <Panel className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 p-4">
           <PillRail<Tab>

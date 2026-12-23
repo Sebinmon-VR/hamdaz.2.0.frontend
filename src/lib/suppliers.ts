@@ -95,6 +95,8 @@ export interface SupplierLibrary {
   offers: number;
   items: number;
   to_check: number;
+  /** When a quote last came in: new ones are added as they arrive. */
+  last_added?: string | null;
 }
 
 export interface SupplierChecks {
