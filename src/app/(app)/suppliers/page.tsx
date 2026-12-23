@@ -7,11 +7,21 @@ import { api, withQuery } from "@/lib/api";
 import { date, dateTime } from "@/lib/format";
 import { priced, type SupplierChecks, type SupplierItem, type SupplierLibrary } from "@/lib/suppliers";
 import { Badge, PageHead, Panel } from "@/components/ui/primitives";
-import { Button, PillRail, SearchInput } from "@/components/ui/controls";
+import { Button, Input, PillRail, SearchInput, Select } from "@/components/ui/controls";
 import { Empty, ErrorState, InlineNotice, RowsSkeleton } from "@/components/ui/feedback";
 import { OfferItems, OfferSource, SupplierModal } from "@/components/suppliers/SupplierModal";
 
 type Tab = "suppliers" | "items" | "checks";
+type When = "all" | "7" | "30" | "90" | "own";
+type Sort = "name" | "new" | "old";
+
+/** YYYY-MM-DD, so many days ago. */
+function daysAgo(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 const HEAD = "micro whitespace-nowrap px-3 py-2 text-left font-medium text-ink-4";
 /** Kept short so every column fits. */
 const COUNTRY: Record<string, string> = {
@@ -30,11 +40,19 @@ export default function SuppliersPage() {
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [when, setWhen] = useState<When>("all");
+  const [own, setOwn] = useState({ since: "", until: "" });
+  const [sort, setSort] = useState<Sort>("name");
+  const dates =
+    when === "all" ? {} : when === "own" ? own : { since: daysAgo(Number(when) - 1), until: "" };
+  const inDates = Boolean(("since" in dates && dates.since) || ("until" in dates && dates.until));
   const needle = useDeferredValue(search.trim());
   const quiet = { revalidateOnFocus: false, keepPreviousData: true };
-  const library = useSWR<SupplierLibrary>("/suppliers", quiet);
-  const items = useSWR<SupplierItem[]>(tab === "items" ? withQuery("/suppliers/items", { q: needle }) : null, quiet);
-  const checks = useSWR<SupplierChecks>(tab === "checks" ? "/suppliers/checks" : null, quiet);
+  const library = useSWR<SupplierLibrary>(withQuery("/suppliers", dates), quiet);
+  // Merging can pick any supplier, not only those in the dates shown.
+  const everyone = useSWR<SupplierLibrary>(open && inDates ? "/suppliers" : null, quiet);
+  const items = useSWR<SupplierItem[]>(tab === "items" ? withQuery("/suppliers/items", { q: needle, ...dates }) : null, quiet);
+  const checks = useSWR<SupplierChecks>(tab === "checks" ? withQuery("/suppliers/checks", dates) : null, quiet);
   const { mutate } = useSWRConfig();
   const refresh = () => mutate((key) => typeof key === "string" && key.startsWith("/suppliers"));
 
@@ -42,6 +60,10 @@ export default function SuppliersPage() {
   const words = needle.toLowerCase().split(/\s+/).filter(Boolean);
   const has = (text: string) => words.every((w) => text.toLowerCase().includes(w));
   const rows = all.filter((s) => has([s.name, s.country, s.contact, s.email, ...s.brands, ...s.got_from].join(" ")));
+  if (sort !== "name") {
+    const at = (s: (typeof rows)[number]) => (s.last_offer ? new Date(s.last_offer).getTime() : 0);
+    rows.sort((a, b) => (sort === "new" ? at(b) - at(a) : at(a) - at(b)));
+  }
   const current = tab === "suppliers" ? library : tab === "items" ? items : checks;
 
   async function right(id: string) {
@@ -72,6 +94,43 @@ export default function SuppliersPage() {
               { value: "checks", label: "To check", count: library.data?.to_check },
             ]}
           />
+          <Select
+            aria-label="Date received"
+            value={when}
+            onChange={(e) => {
+              const next = e.target.value as When;
+              setWhen(next);
+              setSort(next === "all" ? "name" : "new");
+            }}
+            className="w-[170px] text-[13px]"
+          >
+            <option value="all">All dates</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="90">Last 3 months</option>
+            <option value="own">Choose dates</option>
+          </Select>
+          {when === "own" && (
+            <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
+              <Input
+                type="date"
+                aria-label="Received from"
+                value={own.since}
+                max={own.until || undefined}
+                onChange={(e) => setOwn({ ...own, since: e.target.value })}
+                className="w-[150px] text-[13px]"
+              />
+              to
+              <Input
+                type="date"
+                aria-label="Received to"
+                value={own.until}
+                min={own.since || undefined}
+                onChange={(e) => setOwn({ ...own, until: e.target.value })}
+                className="w-[150px] text-[13px]"
+              />
+            </div>
+          )}
           {tab !== "checks" && (
             <SearchInput
               value={search}
@@ -92,7 +151,26 @@ export default function SuppliersPage() {
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] border-collapse">
               <thead><tr className="border-y border-line bg-panel-2">
-                {["Supplier", "Contact", "Email", "Phone", "Country", "Brands", "Quotes", "Chosen", "Last", "Got from"].map((h) => <th key={h} className={HEAD}>{h}</th>)}
+                {["Supplier", "Contact", "Email", "Phone", "Country", "Brands", "Quotes", "Chosen", "Received", "Got from"].map((h) => (
+                  <th key={h} className={HEAD}>
+                    {h === "Received" ? (
+                      <button
+                        type="button"
+                        title="Sort by date received"
+                        onClick={() => setSort(sort === "new" ? "old" : "new")}
+                        className="uppercase hover:text-ink"
+                      >
+                        {h} {sort === "new" ? "↓" : sort === "old" ? "↑" : "↕"}
+                      </button>
+                    ) : h === "Supplier" ? (
+                      <button type="button" title="Sort by name" onClick={() => setSort("name")} className="uppercase hover:text-ink">
+                        {h}
+                      </button>
+                    ) : (
+                      h
+                    )}
+                  </th>
+                ))}
               </tr></thead>
               <tbody>
                 {rows.map((s) => (
@@ -173,7 +251,7 @@ export default function SuppliersPage() {
           </div>
         )}
       </Panel>
-      {open && <SupplierModal key={open} id={open} all={all} onClose={() => setOpen(null)} onChanged={refresh} />}
+      {open && <SupplierModal key={open} id={open} all={everyone.data?.suppliers ?? all} onClose={() => setOpen(null)} onChanged={refresh} />}
     </div>
   );
 }
