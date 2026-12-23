@@ -52,6 +52,7 @@ import {
   Sparkles,
   Sliders,
   Star,
+  Store,
   Tag,
   Trophy,
   type LucideIcon,
@@ -117,6 +118,8 @@ export function buildNav(session: Session): Nav {
   if (can("quotes")) sales.push({ label: "Quotes", href: "/quotes", icon: ReceiptText, match: "/quotes" });
   if (can("quote_requests")) {
     sales.push({ label: "Quote requests", href: "/quote-requests", icon: FilePen, match: "/quote-requests" });
+    // Who sells what to us: the same prices as on the costings, so the same grant.
+    sales.push({ label: "Suppliers", href: "/suppliers", icon: Store, match: "/suppliers" });
   }
   if (can("proposals", "my_tasks")) {
     sales.push({ label: "Proposals", href: "/proposals/my-tasks", icon: ListChecks, match: "/proposals" });
