@@ -39,7 +39,7 @@ type Greetings = {
   sends_here: boolean;
   people: Person[];
   schedules: Schedule[];
-  decoration: { on: boolean; until: string; active: boolean };
+  decoration: { on: boolean; starts: string; until: string; active: boolean };
 };
 
 const KEY = "/greetings";
@@ -166,7 +166,7 @@ function Greetings() {
                 </div>
               </Labelled>
               <Labelled label="Day">
-                <input type="date" value={day} onChange={(e) => setDay(e.target.value)} className={INPUT} />
+                <input type="date" min="2026-12-25" value={day} onChange={(e) => setDay(e.target.value)} className={INPUT} />
               </Labelled>
               <Labelled label="Time (UAE)">
                 <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={INPUT} />
@@ -288,28 +288,41 @@ function Greetings() {
   );
 }
 
-/** The garland and snow on the Teams alert cards: off by itself after its last day, or with the button. */
+/** The garland and snow on the Teams alert cards: only from its first to its last day, or off with the button. */
 function Decoration({ value, onChanged }: { value: Greetings["decoration"]; onChanged: () => Promise<unknown> }) {
-  const save = useAction(async (next: { on: boolean; until: string }) => {
+  const save = useAction(async (next: { on: boolean; starts: string; until: string }) => {
     await api.put(`${KEY}/decoration`, next);
     await onChanged();
   });
-  const over = value.on && !value.active;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dubai" });
+  const word = value.active ? "On" : !value.on ? "Off" : today < value.starts ? "Not started yet" : "Off, the last day has passed";
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line pb-3 text-[13px]">
       <span className="font-medium text-ink">Decoration on Teams alert cards</span>
-      <span className={value.active ? "text-positive" : "text-ink-3"}>{value.active ? "On" : over ? "Off, the last day has passed" : "Off"}</span>
+      <span className={value.active ? "text-positive" : "text-ink-3"}>{word}</span>
+      <label className="flex items-center gap-2 text-[12px] text-ink-3">
+        First day
+        <input
+          type="date"
+          value={value.starts}
+          max={value.until}
+          disabled={save.pending}
+          onChange={(e) => e.target.value && save.run({ on: value.on, starts: e.target.value, until: value.until })}
+          className={INPUT}
+        />
+      </label>
       <label className="flex items-center gap-2 text-[12px] text-ink-3">
         Last day
         <input
           type="date"
           value={value.until}
+          min={value.starts}
           disabled={save.pending}
-          onChange={(e) => e.target.value && save.run({ on: value.on, until: e.target.value })}
+          onChange={(e) => e.target.value && save.run({ on: value.on, starts: value.starts, until: e.target.value })}
           className={INPUT}
         />
       </label>
-      <Button size="sm" loading={save.pending} onClick={() => save.run({ on: !value.on, until: value.until })}>
+      <Button size="sm" loading={save.pending} onClick={() => save.run({ on: !value.on, starts: value.starts, until: value.until })}>
         {value.on ? "Turn off" : "Turn on"}
       </Button>
       {save.error && <span className="text-[12px] text-danger">{save.error}</span>}
