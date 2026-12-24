@@ -32,7 +32,18 @@ type Schedule = {
   made_at: string;
   people: { email: string; name: string; state: string; error?: string; at?: string }[];
 };
+type TeamPlan = {
+  id: string;
+  state: "scheduled" | "sending" | "sent" | "cancelled" | "missed" | "failed" | "unsure" | "already";
+  kind: "chat" | "channel" | "person";
+  target: string;
+  send_at: string;
+  by: string;
+  error: string | null;
+};
 type Greetings = {
+  mail_on: boolean;
+  team_card: { look: Look; name: string; first_day: string; chat: { id: string; name: string } | null; plans: TeamPlan[] };
   title: string;
   subject: string;
   from_email: string;
@@ -54,7 +65,7 @@ const STATE: Record<string, string> = {
 };
 const EMAIL = /^[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}$/i;
 
-/** Christmas cards by email: one per person, their name on it, at a set time. */
+/** The Christmas card in Teams at a set time; the ones by email are paused (`mail_on`). */
 export default function GreetingsPage() {
   const session = useSession();
   if (!session.roles.is_super_admin) {
@@ -66,7 +77,7 @@ export default function GreetingsPage() {
 function Greetings() {
   const { data, error, mutate } = useSWR<Greetings>(KEY, {
     dedupingInterval: 0,
-    refreshInterval: (d) => (d?.schedules.some((s) => s.state === "sending" || s.state === "scheduled") ? 10_000 : 0),
+    refreshInterval: (d) => ([...(d?.team_card?.plans ?? []), ...(d?.schedules ?? [])].some((s) => s?.state === "sending" || s?.state === "scheduled") ? 10_000 : 0),
   });
   const [chosen, setChosen] = useState<Set<string> | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
@@ -115,6 +126,16 @@ function Greetings() {
 
   if (error) return <ErrorState error={error} onRetry={() => mutate()} />;
   if (!data || !chosen) return <RowsSkeleton rows={10} />;
+  if (data.team_card && !data.mail_on) {
+    return (
+      <div className="space-y-4">
+        <PageHead eyebrow="Administration" title="Greetings" lead="The Christmas card in Teams, and the decoration on the Teams alert cards." />
+        {!data.sends_here && <InlineNotice tone="warn">This server only plans the card. The live server posts it.</InlineNotice>}
+        <Decoration value={data.decoration} onChanged={() => mutate()} />
+        <TeamCard value={data.team_card} onChanged={() => mutate()} />
+      </div>
+    );
+  }
 
   const toggle = (email: string) =>
     setChosen((c) => {
@@ -284,6 +305,187 @@ function Greetings() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+const PLACES = { chat: "Group chat", channel: "Channel", person: "Person" } as const;
+type Place = keyof typeof PLACES;
+type Named = { id: string; name: string };
+const ONCE = { revalidateOnFocus: false, shouldRetryOnError: false };
+
+function planWords(p: TeamPlan) {
+  const at = uaeDateTime(p.send_at);
+  return {
+    scheduled: `Goes out on ${at}`,
+    sending: "Posting now",
+    sent: `Posted, set for ${at}`,
+    cancelled: "Cancelled",
+    missed: `Not posted: the server was down at ${at}`,
+    failed: "Not posted",
+    unsure: "Not sure it arrived. Look in Teams",
+    already: "Already had the card",
+  }[p.state];
+}
+
+/** One card, "Dear Team", to the group chat, channel or person chosen here. Nothing goes until it is scheduled. */
+function TeamCard({ value, onChanged }: { value: Greetings["team_card"]; onChanged: () => Promise<unknown> }) {
+  const [place, setPlace] = useState<Place>("chat");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [team, setTeam] = useState("");
+  const [day, setDay] = useState(value.first_day);
+  const [time, setTime] = useState("09:00");
+  const [confirm, setConfirm] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  const chats = useSWR<Named[]>(place === "chat" ? "/mailwatch/teams/chats" : null, ONCE);
+  const teams = useSWR<Named[]>(place === "channel" ? "/mailwatch/teams/teams" : null, ONCE);
+  const channels = useSWR<Named[]>(place === "channel" && team ? `/mailwatch/teams/channels?team_id=${encodeURIComponent(team)}` : null, ONCE);
+  const people = useSWR<{ users: { object_id: string; display_name: string; email: string | null }[] }>(place === "person" ? "/directory/users?limit=500" : null, ONCE);
+
+  const options: Named[] =
+    place === "chat"
+      ? chats.data?.length ? chats.data : value.chat ? [value.chat] : []
+      : place === "channel"
+        ? (channels.data ?? [])
+        : (people.data?.users ?? []).filter((u) => u.email).map((u) => ({ id: u.object_id, name: `${u.display_name} (${u.email})` }));
+  const to = options.find((o) => o.id === (picked ?? (place === "chat" ? value.chat?.id : undefined)));
+  const teamName = teams.data?.find((t) => t.id === team)?.name;
+  const name = to && (place === "channel" ? `${teamName} → ${to.name}` : to.name);
+  const loading = place === "chat" ? chats.isLoading : place === "channel" ? teams.isLoading || channels.isLoading : people.isLoading;
+  // The chat list only opens on the server Teams is connected on; the usual chat is offered without it.
+  const listError = place === "channel" ? (teams.error ?? channels.error) : place === "person" ? people.error : value.chat ? null : chats.error;
+
+  const save = useAction(async () => {
+    await api.post(`${KEY}/team-card`, { kind: place, id: to?.id, team_id: place === "channel" ? team : null, send_at: `${day}T${time}:00+04:00` });
+    setConfirm(false);
+    setNote(null);
+    await onChanged();
+  });
+  const cancel = useAction(async (id: string) => {
+    await api.post(`${KEY}/team-card/${id}/cancel`);
+    await onChanged();
+  });
+  const test = useAction(async () => {
+    const done = await api.post<{ sent_to: string }>(`${KEY}/team-card/test`);
+    setNote(`Test card sent to ${done.sent_to} only, in the IT Support chat.`);
+  });
+  const problem = save.error ?? cancel.error ?? test.error ?? (listError ? "The list could not be loaded. Try again." : null);
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="min-w-0 space-y-3 text-[13px]">
+        <div className="font-medium text-ink">Christmas card in Teams</div>
+        {problem && <InlineNotice tone="danger">{problem}</InlineNotice>}
+        {note && <InlineNotice tone="positive">{note}</InlineNotice>}
+        <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+          <Labelled label="Send to">
+            <select
+              value={place}
+              disabled={confirm}
+              onChange={(e) => {
+                setPlace(e.target.value as Place);
+                setPicked(null);
+                setTeam("");
+              }}
+              className={INPUT}
+            >
+              {Object.entries(PLACES).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Labelled>
+          {place === "channel" && (
+            <Labelled label="Team" className="min-w-44">
+              <select
+                value={team}
+                disabled={confirm}
+                onChange={(e) => {
+                  setTeam(e.target.value);
+                  setPicked(null);
+                }}
+                className={clsx(INPUT, "w-full")}
+              >
+                <option value="">{teams.isLoading ? "Loading…" : "Choose a team"}</option>
+                {teams.data?.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </Labelled>
+          )}
+          <Labelled label={PLACES[place]} className="min-w-52">
+            <select value={to?.id ?? ""} disabled={confirm || (place === "channel" && !team)} onChange={(e) => setPicked(e.target.value)} className={clsx(INPUT, "w-full")}>
+              <option value="">{loading && !options.length ? "Loading…" : "Choose"}</option>
+              {options.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+            </select>
+          </Labelled>
+          <Labelled label="Day">
+            <input type="date" min={value.first_day} value={day} disabled={confirm} onChange={(e) => setDay(e.target.value)} className={INPUT} />
+          </Labelled>
+          <Labelled label="Time (UAE)">
+            <input type="time" value={time} disabled={confirm} onChange={(e) => setTime(e.target.value)} className={INPUT} />
+          </Labelled>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {confirm ? (
+            <>
+              <span className="text-ink">
+                Send to {name} on {day.split("-").reverse().join("/")} at {time} UAE time?
+              </span>
+              <Button variant="solid" size="sm" loading={save.pending} onClick={() => save.run()}>
+                Yes, schedule
+              </Button>
+              <Button size="sm" onClick={() => setConfirm(false)}>
+                Back
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="solid" size="sm" disabled={!to || !day || !time} onClick={() => setConfirm(true)}>
+                Schedule
+              </Button>
+              <Button size="sm" loading={test.pending} onClick={() => test.run()}>
+                Send me a test
+              </Button>
+            </>
+          )}
+        </div>
+        {value.plans.length > 0 && (
+          <table className="w-full">
+            <tbody>
+              {value.plans.map((p) => (
+                <tr key={p.id} className="border-t border-line align-top">
+                  <td className="py-2 pr-3">
+                    <span className="text-ink">{p.target}</span> <span className="text-[12px] text-ink-3">{PLACES[p.kind]}</span>
+                  </td>
+                  <td className="py-2 pr-3">
+                    {planWords(p)}
+                    <span className="text-[12px] text-ink-3"> by {p.by}</span>
+                    {p.error && <div className="text-[12px] text-danger">{p.error}</div>}
+                  </td>
+                  <td className="py-1.5 text-right">
+                    {p.state === "scheduled" && (
+                      <Button size="sm" loading={cancel.pending} onClick={() => cancel.run(p.id)}>
+                        Cancel
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={apiUrl(`${KEY}/card`, { look: value.look, name: value.name })} alt={`Merry Christmas card, Dear ${value.name}`} className="w-full rounded-md" />
     </div>
   );
 }
