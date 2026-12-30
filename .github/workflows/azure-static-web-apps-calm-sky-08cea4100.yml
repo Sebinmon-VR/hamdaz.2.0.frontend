@@ -14,11 +14,19 @@ on:
     branches:
       - main
 
+# One at a time: a push that comes during a deploy waits for it.
+concurrency:
+  group: website-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  cancel-in-progress: false
+
 jobs:
   build_and_deploy_job:
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'closed')
+    # workflow_dispatch belongs here too: without it a run started by hand skips
+    # this job and deploys nothing.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action != 'closed')
     runs-on: ubuntu-latest
     name: Build and Deploy Job
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
@@ -29,6 +37,9 @@ jobs:
           lfs: false
       - name: Build And Deploy
         id: builddeploy
+        # On 30 Dec 2026 this stopped after 35 seconds and the same commit went out
+        # fine when it was sent again. So one failure is not the end: see below.
+        continue-on-error: true
         uses: Azure/static-web-apps-deploy@v1
         env:
           # NEXT_PUBLIC_* values are inlined into the bundle at build time, not
@@ -63,6 +74,27 @@ jobs:
           # about the api key being invalid — which sends you looking at the
           # one credential that was never used.
           ###### End of Repository/Build Configurations ######
+
+      - name: Wait before the second try
+        if: steps.builddeploy.outcome == 'failure'
+        run: |
+          echo "::warning::The first try failed. Trying once more in a minute; its log is in the step above."
+          sleep 60
+
+      # The same again, and this one counts: a real fault in the code fails here
+      # too, and the site stays as it was. Keep its settings the same as above.
+      - name: Build And Deploy, second try
+        if: steps.builddeploy.outcome == 'failure'
+        uses: Azure/static-web-apps-deploy@v1
+        env:
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+          NEXT_PUBLIC_API_PREFIX: ${{ vars.NEXT_PUBLIC_API_PREFIX || '/api/v1' }}
+        with:
+          azure_static_web_apps_api_token: ${{ secrets.AZURE_STATIC_WEB_APPS_API_TOKEN_CALM_SKY_08CEA4100 }}
+          action: "upload"
+          app_location: "/" # App source code path
+          api_location: "" # Api source code path - optional
+          output_location: ""
 
   close_pull_request_job:
     if: github.event_name == 'pull_request' && github.event.action == 'closed'
