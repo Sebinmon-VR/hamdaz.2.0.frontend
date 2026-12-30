@@ -29,6 +29,7 @@ import type {
   ProjectTaskEditIn,
   ProjectTaskIn,
   ProjectUpdateOut,
+  WorkKind,
 } from "@/lib/types";
 import {
   Avatar,
@@ -44,7 +45,6 @@ import {
   Field,
   Input,
   LinkButton,
-  PillRail,
   Select,
   Textarea,
   Toggle,
@@ -56,7 +56,10 @@ import {
   Modal,
   PanelSkeleton,
 } from "@/components/ui/feedback";
+import { UnderlineTabs } from "@/components/payroll/ui";
 import { PeoplePicker } from "@/components/hr/PeoplePicker";
+import { ProjectReport } from "@/components/projects/ProjectReport";
+import { WORK_KINDS } from "@/components/projects/WorkForms";
 import {
   Delta,
   Dials,
@@ -89,7 +92,8 @@ import {
  */
 export default function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
-  const [tab, setTab] = useState("work");
+  const [tab, setTab] = useState("report");
+  const [period, setPeriod] = useState("12");
 
   const { data, error, isLoading, mutate } = useSWR<ProjectOut>(`/projects/${id}`);
   const reload = () => void mutate();
@@ -148,53 +152,13 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
         </InlineNotice>
       )}
 
-      {data.health.stale && !data.archived && (
-        <InlineNotice tone="warn">
-          Nobody has confirmed the dials{" "}
-          {data.health.reviewed_at
-            ? `since ${relative(data.health.reviewed_at)}`
-            : "at all"}
-          . Grey dials, and green ones nobody has looked at, are not evidence that anything
-          is fine.
-        </InlineNotice>
-      )}
-
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-6">
-        <StatBox label="Complete" value={`${rollup.percent_complete}%`} />
-        <StatBox label="Tasks open" value={num(rollup.tasks_open)} />
-        <StatBox
-          label="Overdue"
-          value={num(rollup.tasks_overdue)}
-          tone={rollup.tasks_overdue > 0 ? "danger" : undefined}
-        />
-        <StatBox
-          label="Blocked"
-          value={num(rollup.tasks_blocked)}
-          tone={rollup.tasks_blocked > 0 ? "danger" : undefined}
-        />
-        <StatBox
-          label="Milestones late"
-          value={num(rollup.milestones_overdue)}
-          tone={rollup.milestones_overdue > 0 ? "danger" : undefined}
-        />
-        <StatBox
-          label="Issues open"
-          value={num(rollup.issues_open)}
-          tone={rollup.issues_open > 0 ? "second" : undefined}
-          hint="Anybody on the project may raise one — the person who trips over a blocker is rarely the person running it."
-        />
-      </div>
-
-      <Health project={data} onSaved={reload} />
-
-      <Brief project={data} />
-
-      <PillRail
+      <UnderlineTabs
         value={tab}
         onChange={setTab}
-        className="w-fit"
         options={[
-          { value: "work", label: "Work", count: data.tasks.length },
+          { value: "report", label: "Report" },
+          { value: "health", label: "Health" },
+          { value: "work", label: "Tasks", count: data.tasks.length },
           { value: "issues", label: "Issues", count: rollup.issues_open || undefined },
           { value: "people", label: "People", count: data.members.length },
           { value: "log", label: "What moved" },
@@ -202,6 +166,51 @@ export default function ProjectPage({ params }: { params: Promise<{ id: string }
         ]}
       />
 
+      {tab === "report" && <ProjectReport period={period} projectId={id} onPeriod={setPeriod} />}
+      {tab === "health" && (
+        <>
+          {data.health.stale && !data.archived && (
+            <InlineNotice tone="warn">
+              Nobody has confirmed the dials{" "}
+              {data.health.reviewed_at
+                ? `since ${relative(data.health.reviewed_at)}`
+                : "at all"}
+              . Grey dials, and green ones nobody has looked at, are not evidence that anything
+              is fine.
+            </InlineNotice>
+          )}
+
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-6">
+            <StatBox label="Complete" value={`${rollup.percent_complete}%`} />
+            <StatBox label="Tasks open" value={num(rollup.tasks_open)} />
+            <StatBox
+              label="Overdue"
+              value={num(rollup.tasks_overdue)}
+              tone={rollup.tasks_overdue > 0 ? "danger" : undefined}
+            />
+            <StatBox
+              label="Blocked"
+              value={num(rollup.tasks_blocked)}
+              tone={rollup.tasks_blocked > 0 ? "danger" : undefined}
+            />
+            <StatBox
+              label="Milestones late"
+              value={num(rollup.milestones_overdue)}
+              tone={rollup.milestones_overdue > 0 ? "danger" : undefined}
+            />
+            <StatBox
+              label="Issues open"
+              value={num(rollup.issues_open)}
+              tone={rollup.issues_open > 0 ? "second" : undefined}
+              hint="Anybody on the project may raise one — the person who trips over a blocker is rarely the person running it."
+            />
+          </div>
+
+          <Health project={data} onSaved={reload} />
+
+          <Brief project={data} />
+        </>
+      )}
       {tab === "work" && <Work project={data} onChanged={reload} />}
       {tab === "issues" && <Issues project={data} onChanged={reload} />}
       {tab === "people" && <People project={data} onChanged={reload} />}
@@ -530,6 +539,7 @@ function TaskRow({
   const [hours, setHours] = useState("");
   const [due, setDue] = useState(task.due_on ?? "");
   const [priority, setPriority] = useState(task.priority);
+  const [kind, setKind] = useState<WorkKind>(task.kind);
 
   const save = useAction(async () => {
     const body: ProjectTaskEditIn = {};
@@ -540,6 +550,7 @@ function TaskRow({
     if (canManage && priority !== task.priority) {
       body.priority = priority as ProjectTaskEditIn["priority"];
     }
+    if (canManage && kind !== task.kind) body.kind = kind;
     if (note.trim()) body.note = note.trim();
     if (hours.trim()) body.hours = hours.trim();
     await api.patch(`/projects/${projectId}/tasks/${task.id}`, body);
@@ -636,7 +647,7 @@ function TaskRow({
               )}
 
               {canManage && (
-                <div className="grid gap-2.5 sm:grid-cols-2">
+                <div className="grid gap-2.5 sm:grid-cols-3">
                   <Field label="Deadline">
                     <Input
                       type="date"
@@ -655,6 +666,9 @@ function TaskRow({
                         </option>
                       ))}
                     </Select>
+                  </Field>
+                  <Field label="In the report as">
+                    <KindSelect value={kind} onChange={setKind} />
                   </Field>
                 </div>
               )}
@@ -706,6 +720,19 @@ function TaskRow({
   );
 }
 
+/** What the task counts as in the report once it is finished. */
+function KindSelect({ value, onChange }: { value: WorkKind; onChange: (kind: WorkKind) => void }) {
+  return (
+    <Select value={value} onChange={(event) => onChange(event.target.value as WorkKind)}>
+      {WORK_KINDS.map((kind) => (
+        <option key={kind.value} value={kind.value}>
+          {kind.label}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
 function AddTask({
   project,
   open,
@@ -723,6 +750,7 @@ function AddTask({
   const [milestone, setMilestone] = useState("");
   const [due, setDue] = useState("");
   const [priority, setPriority] = useState("medium");
+  const [kind, setKind] = useState<WorkKind>("built");
   const [estimate, setEstimate] = useState("");
 
   const add = useAction(async () => {
@@ -733,6 +761,7 @@ function AddTask({
       milestone_id: milestone || null,
       due_on: due || null,
       priority: priority as ProjectTaskIn["priority"],
+      kind,
       estimate_hours: estimate.trim() || null,
     };
     await api.post(`/projects/${project.id}/tasks`, body);
@@ -791,6 +820,9 @@ function AddTask({
                 </option>
               ))}
             </Select>
+          </Field>
+          <Field label="In the report as">
+            <KindSelect value={kind} onChange={setKind} />
           </Field>
           <Field label="Deadline">
             <Input type="date" value={due} onChange={(event) => setDue(event.target.value)} />
@@ -1262,9 +1294,15 @@ function About({ project, onChanged }: { project: ProjectOut; onChanged: () => v
   const [budget, setBudget] = useState(project.budget_amount ?? "");
   const [target, setTarget] = useState(project.target_end_on ?? "");
   const [description, setDescription] = useState(project.description ?? "");
+  const [name, setName] = useState(project.name);
+  const [about, setAbout] = useState(project.objective ?? "");
+  const [stage, setStage] = useState(project.stage ?? "");
 
   const save = useAction(async () => {
     await api.patch(`/projects/${project.id}`, {
+      name: name.trim() || project.name,
+      objective: about.trim() || null,
+      stage: stage.trim() || null,
       status,
       spend_amount: spend === "" ? null : spend,
       budget_amount: budget === "" ? null : budget,
@@ -1306,6 +1344,22 @@ function About({ project, onChanged }: { project: ProjectOut; onChanged: () => v
 
         {project.can_manage ? (
           <div className="mt-4 space-y-3.5">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Name">
+                <Input value={name} onChange={(event) => setName(event.target.value)} />
+              </Field>
+              <Field label="Where it stands" hint="In your own words. Empty shows the status.">
+                <Input
+                  value={stage}
+                  placeholder="First version"
+                  maxLength={40}
+                  onChange={(event) => setStage(event.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="About" hint="One short line. It stands beside the name in the report.">
+              <Input value={about} onChange={(event) => setAbout(event.target.value)} />
+            </Field>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Status">
                 <Select value={status} onChange={(event) => setStatus(event.target.value)}>

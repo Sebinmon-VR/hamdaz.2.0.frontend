@@ -4175,6 +4175,9 @@ export type ProjectTaskStatus = "not_started" | "in_progress" | "blocked" | "don
 
 export type ProjectPriority = "low" | "medium" | "high" | "critical";
 
+/** What a finished task counts as in the projects report. */
+export type WorkKind = "built" | "improved" | "fixed";
+
 /**
  * Whether a milestone is still where the plan put it, and what it cost.
  *
@@ -4278,6 +4281,7 @@ export interface ProjectTaskIn {
   assignee_id?: string | null;
   status?: ProjectTaskStatus;
   priority?: ProjectPriority;
+  kind?: WorkKind;
   start_on?: string | null;
   due_on?: string | null;
   estimate_hours?: string | number | null;
@@ -4300,6 +4304,7 @@ export interface ProjectTaskEditIn {
   assignee_id?: string | null;
   status?: ProjectTaskStatus;
   priority?: ProjectPriority;
+  kind?: WorkKind;
   percent_complete?: number;
   start_on?: string | null;
   due_on?: string | null;
@@ -4320,6 +4325,7 @@ export interface ProjectTaskOut {
   assignee: ProjectPersonOut | null;
   status: string;
   priority: string;
+  kind: WorkKind;
   percent_complete: number;
   start_on: string | null;
   due_on: string | null;
@@ -4450,6 +4456,8 @@ export interface ProjectEditIn {
   currency?: string;
   /** The lead's own completion figure. Null hands the number back to the tasks. */
   percent_complete?: number | null;
+  /** Where it stands, in the team's own words ("First version"). */
+  stage?: string | null;
 }
 
 export interface RollupOut {
@@ -4492,8 +4500,77 @@ export interface ProjectSummaryOut {
   rollup: RollupOut;
 }
 
+/** One piece of finished work, in the few words the projects report shows. */
+export interface WorkLineOut {
+  id: string;
+  kind: WorkKind;
+  title: string;
+  done_on: string;
+  can_change: boolean;
+}
+
+export interface WorkSectionOut {
+  /** Null for finished work nobody put in a section. */
+  id: string | null;
+  name: string;
+  days: string[];
+  items: WorkLineOut[];
+}
+
+export interface WorkNextOut {
+  id: string;
+  title: string;
+  section: string | null;
+  needs: string | null;
+  who: string | null;
+  due_on: string | null;
+  can_change: boolean;
+  can_finish: boolean;
+}
+
+export interface ProjectSheetOut {
+  id: string;
+  name: string;
+  code: string | null;
+  about: string | null;
+  status: string;
+  state: string;
+  team: string;
+  /** Pieces of work finished in each month, by "2026-12". */
+  months: Record<string, number>;
+  sections: WorkSectionOut[];
+  next: WorkNextOut[];
+  section_names: string[];
+  can_log: boolean;
+  can_manage: boolean;
+}
+
+/** `GET /projects/report`: every project, section by section. */
+export interface ProjectsReportOut {
+  since: string;
+  until: string;
+  months: string[];
+  projects: ProjectSheetOut[];
+}
+
+export interface WorkIn {
+  section: string;
+  kind: WorkKind | "next";
+  items: string[];
+  done_on?: string | null;
+}
+
+export interface WorkEditIn {
+  title?: string;
+  section?: string;
+  kind?: WorkKind;
+  done_on?: string;
+  done?: boolean;
+}
+
 export interface ProjectOut extends ProjectSummaryOut {
   description: string | null;
+  stage: string | null;
   health: HealthOut;
   members: ProjectMemberOut[];
   milestones: MilestoneOut[];
