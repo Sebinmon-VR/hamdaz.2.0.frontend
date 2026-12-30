@@ -5,7 +5,7 @@
  * deliberate on its side, so one catalogue drives both the permission model
  * and the navigation. This file adds an icon, an order, and the **sections**
  * the rail shows: a handful of headings (Sales & quotes, Projects, Teams &
- * work, Leave & people, HR, Payroll, Admin) that open to their pages, instead
+ * work, Leave & people, HR, Finance, Zoho, Admin) that open to their pages, instead
  * of fifty rows in a column. A section with one page is a plain link.
  *
  * Every gate is the same as before; only the grouping changed. A section the
@@ -17,6 +17,7 @@ import {
   Activity,
   AlarmClock,
   Bell,
+  BookOpenText,
   Bot,
   Briefcase,
   Building2,
@@ -61,6 +62,7 @@ import {
   UserSearch,
 } from "lucide-react";
 import { isHrViewer } from "@/lib/hr";
+import { canSeeZoho } from "@/lib/zoho";
 import type { Session } from "@/lib/session";
 
 export interface NavItem {
@@ -238,12 +240,16 @@ export function buildNav(session: Session): Nav {
   }
   add("hr", "HR", Briefcase, hr);
 
-  // Payroll: the backend's `/payroll/me` says who reads it. One page, with
-  // its sections as tabs on the page itself.
+  // Finance is payroll: the backend's `/payroll/me` says who reads it. One page,
+  // with its sections as tabs on the page itself.
   if (session.payroll.can_view) {
-    add("payroll", "Payroll", HandCoins, [
-      { label: "Payroll & invoicing", href: "/payroll", icon: HandCoins, match: "/payroll" },
+    add("payroll", "Finance", HandCoins, [
+      { label: "Finance", href: "/payroll", icon: HandCoins, match: "/payroll" },
     ]);
+  }
+  // The company's Zoho figures, for the CEO and the super admins.
+  if (canSeeZoho(session)) {
+    add("zoho", "Zoho", BookOpenText, [{ label: "Zoho", href: "/zoho", icon: BookOpenText, match: "/zoho" }]);
   }
 
   // ── Admin: never granted to a team; the endpoints check the role ─────
@@ -365,6 +371,7 @@ const STATIC_LABELS: Record<string, string> = {
   "/admin/permissions": "Who may do what",
   "/notifications": "Notifications",
   "/payroll": "Payroll & invoicing",
+  "/zoho": "Zoho",
   "/comparisons": "Comparisons",
   "/comparisons/new": "New comparison",
   "/admin/roles": "Roles",

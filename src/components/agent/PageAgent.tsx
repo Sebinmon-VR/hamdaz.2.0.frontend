@@ -29,7 +29,7 @@ import { pageName, pageText, pressable, pressables } from "@/lib/screen";
 import { useSession } from "@/lib/session";
 
 const COLOR = "#8b8af0";
-const PRIVATE = ["/payroll", "/hr/people", "/hr/me", "/hr/reviews", "/hr/my-reviews"];
+const PRIVATE = ["/payroll", "/zoho", "/hr/people", "/hr/me", "/hr/reviews", "/hr/my-reviews"];
 const isPrivate = (p: string) => PRIVATE.some((x) => p === x || p.startsWith(`${x}/`));
 const NEVER_PRESS = /\b(send|submit|approve|reject|decline|delete|remove|discard|pay|payout|publish|sign ?out|log ?out|archive|deactivate|disable|revoke|terminate|wipe|reset|invoice|transfer|mark as leaving|cancel (the|this|quote|request|order))/i;
 /** A quote has its own agent. */

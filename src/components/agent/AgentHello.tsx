@@ -31,6 +31,7 @@ export function helloFor(path: string, title: string): string {
     [/^\/leave/, "Planning time off? I can walk you through a leave request."],
     [/^\/attendance/, "Need your hours, or who's in today? Just ask."],
     [/^\/payroll/, "Hi! I don't read pay pages, but I can take you anywhere else."],
+    [/^\/zoho/, "Hi! I don't read the Zoho pages, but I can take you anywhere else."],
     [/^\/hr\/(people|me|reviews|my-reviews)/, "Hi! I don't read personal records, but I can take you anywhere else."],
     [/^\/hr/, "Need something from HR? Ask me where to find it."],
     [/^\/reports/, "Writing a report? I can show you where to start."],
