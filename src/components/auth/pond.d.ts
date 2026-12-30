@@ -13,5 +13,8 @@ export function pond(
     clear?: number;
     /** How far round the middle a fish goes faint, so a mark there can be read. */
     mark?: number;
+    /** Where the logo stands over a pond this wide and tall: left, top, width, height
+     *  of its 900 by 702 sheet. Its shadow lies in the water. */
+    cast?: ((wide: number, tall: number) => [number, number, number, number] | null) | null;
   },
 ): () => void;

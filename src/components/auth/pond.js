@@ -7,8 +7,10 @@
  *  They mind each other: they follow, circle in pairs, race and nudge. And each
  *  has its own way with a pointer: curious, playful or shy; a quick one startles
  *  them, a tap drops food. The water lies still until it is tapped or a fish
- *  stirs it. Returns the function that stops everything. */
-function pond(canvas, { cell: wish = 6, count = 5, dark = () => false, length = 240, floor = 1, clear = 0, mark = 0 } = {}) {
+ *  stirs it. `cast` says where a logo floats over it (left, top, width, height),
+ *  asked at every picture: its shadow lies in the water. Returns the function that
+ *  stops everything. */
+function pond(canvas, { cell: wish = 6, count = 5, dark = () => false, length = 240, floor = 1, clear = 0, mark = 0, cast = null } = {}) {
   const pen = canvas.getContext("2d"), low = document.createElement("canvas"), paint = low.getContext("2d", { willReadFrequently: true });
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const JOINTS = 18, TAIL = 6, ALL = JOINTS + TAIL;
@@ -321,6 +323,52 @@ function pond(canvas, { cell: wish = 6, count = 5, dark = () => false, length = 
     return RAYS[((Math.round(way / (Math.PI / 4)) % 4) + 4) % 4];
   }
 
+  /* ── the logo's shadow ── */
+
+  /** The logo's outline, on a sheet 900 by 702: its letters, then the bars over and under them. */
+  const A = "M164 362L199 254H246L279 362V449H244V396H198V449H164ZM201 362H242L221 297Z";
+  const LETTERS = "M16 254H50V334H97V254H131V449H97V369H50V449H16Z" + A + "M302 254H337V274L377 320L417 274V254H452V449H417V326L377 371L337 326V449H302ZM480 254H559L598 288V414L559 449H480ZM514 288V414H546L564 398V303L547 288Z" + A.replace(/([MLH])(\d+)/g, (_, to, x) => to + (+x + 461)) + "M768 254H885V320L803 406V414H850V387H885V449H768V392L850 306V288H803V315H768Z";
+  const BARS = [120, 196, 272, 598, 674, 751].map((x) => `M${x} 16h34v203h-34zM${x} 484h34v202h-34z`).join("");
+  let fall = null, fallAt = "";
+
+  /** Its shadow, soft, for a logo that stands at [left, top, width, height]: how
+   *  much each point gets from the letters and from the bars. Made once for each place. */
+  function outline(box) {
+    const key = box.map(Math.round) + "/" + scale; if (key === fallAt) return fall;
+    fallAt = key;
+    const room = Math.ceil(box[2] * 0.14 * scale), W = Math.ceil(box[2] * scale) + room * 2, H = Math.ceil(box[3] * scale) + room * 2, c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d", { willReadFrequently: true }), layer = (path) => {
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); g.setTransform(box[2] * scale / 900, 0, 0, box[3] * scale / 702, room, room); g.fill(new Path2D(path), "evenodd");
+      const px = g.getImageData(0, 0, W, H).data, sharp = Float32Array.from({ length: W * H }, (_, i) => px[i * 4 + 3] / 255);
+      const near = blur(sharp, W, H, box[2] * 0.012 * scale), wide = blur(sharp, W, H, box[2] * 0.034 * scale); return near.map((v, i) => v * 0.55 + wide[i] * 0.6);
+    };
+    // Down and to the right, as the fishes' own.
+    return (fall = { x: Math.round((box[0] + box[2] * 0.042) * scale) - room, y: Math.round((box[1] + box[2] * 0.077) * scale) - room, W, H, blue: layer(LETTERS), pink: layer(BARS) });
+  }
+  function blur(from, W, H, size) {
+    const n = Math.max(1, Math.round(size)), pass = (a, step, line, count, next) => { const b = new Float32Array(a.length); for (let l = 0; l < count; l++) { let sum = 0; const at = l * next; for (let i = -n; i < line; i++) { if (i + n < line) sum += a[at + (i + n) * step]; if (i - n - 1 >= 0) sum -= a[at + (i - n - 1) * step]; if (i >= 0) b[at + i * step] = sum / (n * 2 + 1); } } return b; };
+    let a = from; for (let k = 0; k < 2; k++) a = pass(pass(a, 1, W, H, W), W, H, W, 1);
+    return a;
+  }
+  /** Laid over the water and what swims there, a cell at a time: the lines between
+   *  the cells stay clear, and each cell sees it a little moved, as the water bends it. */
+  function shadow(night) {
+    const box = cast && cast(wide, tall); if (!box || !box[2]) return;
+    const { x: left, y: top, W, H, blue, pink } = outline(box), wideAll = canvas.width, sway = calm ? 0 : scale;
+    for (let y = Math.max(0, Math.floor(top / ch)); y < Math.min(rows, Math.ceil((top + H) / ch)); y++) for (let x = Math.max(0, Math.floor(left / cw)); x < Math.min(cols, Math.ceil((left + W) / cw)); x++) {
+      const at = y * cols + x, inside = x > 0 && y > 0 && x < cols - 1 && y < rows - 1;
+      const bx = Math.round(Math.sin(clock * 1.1 + y * 0.5) * 0.8 * sway + (inside ? clamp((water[at + 1] - water[at - 1]) * 16, -7, 7) * scale : 0)), by = Math.round(Math.sin(clock * 0.8 + x * 0.4) * 0.6 * sway + (inside ? clamp((water[at + cols] - water[at - cols]) * 16, -7, 7) * scale : 0));
+      for (let j = y * ch + gap; j < Math.min(canvas.height, (y + 1) * ch); j++) for (let i = x * cw + gap; i < Math.min(wideAll, (x + 1) * cw); i++) {
+        const u = i - left + bx, v = j - top + by; if (u < 0 || v < 0 || u >= W || v >= H) continue;
+        const b = blue[v * W + u], p = pink[v * W + u], much = Math.min(1, b + p); if (much < 0.01) continue;
+        // By day grey, as the fishes'; on dark water, where grey would not show, the logo's own two colours, dim.
+        const a = much * (night ? 0.42 : 0.29), t = b / (b + p), to = j * wideAll + i, was = dots[to], wa = (was >>> 24) / 255 * (1 - a), all = a + wa;
+        const R = night ? (BLUE[0] * t + PINK[0] * (1 - t)) * 0.62 : 63, G = night ? (BLUE[1] * t + PINK[1] * (1 - t)) * 0.62 : 90, B = night ? (BLUE[2] * t + PINK[2] * (1 - t)) * 0.62 : 108;
+        dots[to] = ((all * 255) << 24 | ((B * a + (was >> 16 & 255) * wa) / all) << 16 | ((G * a + (was >> 8 & 255) * wa) / all) << 8 | (R * a + (was & 255) * wa) / all) >>> 0;
+      }
+    }
+  }
+
   const own = new Uint32Array(INKS), NONE = [0, 0, 0, 0];
   function show() {
     const night = dark();
@@ -354,6 +402,7 @@ function pond(canvas, { cell: wish = 6, count = 5, dark = () => false, length = 
         stamp(x, y, masks[a > 0.4 ? ray((x + 0.5) * cell, (y + 0.5) * high) : LIGHT[(x * 7 + y * 3) % LIGHT.length]], own);
       }
     }
+    shadow(night);
     pen.putImageData(sheet, 0, 0);
   }
 

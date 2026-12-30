@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ArrowRight, LoaderCircle } from "lucide-react";
 import { API_ROOT, beginSignIn } from "@/lib/api";
@@ -38,19 +38,21 @@ function LoginScreen() {
   const error = params.get("error");
   const next = params.get("next");
   const [going, setGoing] = useState(false);
+  const logo = useRef<HTMLImageElement>(null);
 
   return (
     <main className="grid min-h-dvh place-items-center overflow-x-clip bg-panel px-5 py-16">
-      <KoiPond />
+      <KoiPond logo={logo} />
       <div className="fixed right-5 top-5 z-10">
         <ThemeSwitch />
       </div>
 
-      {/* The page's own colour behind the words, so a fish passing under them never costs a letter. */}
-      <div className="relative w-full max-w-[400px] text-center before:absolute before:-inset-x-14 before:-inset-y-12 before:-z-10 before:bg-[radial-gradient(closest-side,var(--panel)_45%,transparent)]">
+      {/* The page's own colour behind the words, so a fish passing under them never costs a letter.
+          It starts under the logo, whose shadow is in the water. */}
+      <div className="relative w-full max-w-[400px] text-center before:absolute before:-inset-x-14 before:-bottom-12 before:top-[118px] before:-z-10 before:bg-[radial-gradient(closest-side,var(--panel)_45%,transparent)]">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/hamdaz-logo-clear.png" alt="Hamdaz" className="mx-auto h-auto w-[132px]" />
-        <h1 className="mt-6 text-[28px] font-semibold leading-tight tracking-[-0.03em] text-ink">
+        <img ref={logo} src="/hamdaz-logo-clear.png" width={900} height={702} alt="Hamdaz" className="mx-auto h-auto w-[132px]" />
+        <h1 className="mt-8 text-[28px] font-semibold leading-tight tracking-[-0.03em] text-ink">
           Sign in
         </h1>
 
