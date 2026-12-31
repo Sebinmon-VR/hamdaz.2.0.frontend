@@ -23,6 +23,7 @@ import {
   Building2,
   CalendarClock,
   CalendarDays,
+  BellRing,
   CalendarHeart,
   CalendarRange,
   ClipboardList,
@@ -230,6 +231,7 @@ export function buildNav(session: Session): Nav {
       // Not a prefix on "/hr": that would swallow "Reviews to write".
       { label: "Review cycles", href: "/hr/reviews", icon: ClipboardList, match: "/hr/reviews" },
       { label: "Holiday calendar", href: "/hr/calendar", icon: CalendarHeart, match: "/hr/calendar" },
+      { label: "Phone notifications", href: "/hr/phone-notifications", icon: BellRing, match: "/hr/phone-notifications" },
     );
   }
   if (can("leave") && isHr) {
@@ -388,6 +390,7 @@ const STATIC_LABELS: Record<string, string> = {
   "/hr/my-reviews": "Reviews to write",
   "/hr/me": "My HR record",
   "/hr/calendar": "Holidays & notices",
+  "/hr/phone-notifications": "Phone notifications",
   "/hr/organisation": "Organisation",
   "/attendance": "Attendance",
 };

@@ -1,8 +1,8 @@
 /* HR's holiday and notice calendar. Transcribed from app/hr/calendar_router.py. */
 
 export type CalendarKind = "holiday" | "notice";
-/** "all", or payroll's country code for one office. */
-export type Office = "all" | "AE" | "IN";
+/** "all", payroll's country code for one office, or "selected": ticked teams and picked people. */
+export type Office = "all" | "AE" | "IN" | "selected";
 
 export interface CalendarEntry {
   id: string;
@@ -13,15 +13,26 @@ export interface CalendarEntry {
   days: number;
   details: string | null;
   office: Office;
+  /** "UAE office", or "Presale, AI + 2 people" for a selected entry. */
   office_label: string;
   show_from: string;
   popup: boolean;
+  /** Ticked teams and picked people; only when office is "selected". */
+  team_ids: string[];
+  user_ids: string[];
+  /** Mailed once per person from show_from. */
+  email: boolean;
+  /** Told on phones on its show-from day, and again the day before it starts. */
+  push?: boolean;
+  push_before?: boolean;
   /** On dashboards today. */
   showing: boolean;
   /** Whether the viewer has had the pop-up. Only on /upcoming. */
   seen: boolean | null;
   /** How many people have had the pop-up. HR only. */
   seen_count: number | null;
+  /** How many people have been mailed it. HR only. */
+  mailed_count: number | null;
   created_by_name: string | null;
   updated_at: string;
 }
@@ -43,6 +54,40 @@ export interface CalendarEntryIn {
   office: Office;
   show_from: string | null;
   popup: boolean;
+  team_ids: string[];
+  user_ids: string[];
+  email: boolean;
+  push: boolean;
+  push_before: boolean;
+}
+
+export interface AudienceTeam {
+  id: string;
+  name: string;
+  /** Members who still work here. */
+  members: number;
+}
+
+export interface AudiencePerson {
+  id: string;
+  name: string;
+  email: string;
+}
+
+/** GET /hr/calendar/audience: what HR can pick. Active teams, current staff. */
+export interface AudienceOptions {
+  teams: AudienceTeam[];
+  people: AudiencePerson[];
+  /** Whether this backend sends the email at all. */
+  mail_enabled: boolean;
+  /** A trial: only these addresses are mailed. */
+  mail_only_to: string[];
+}
+
+/** POST /hr/calendar/audience/reach: who an audience reaches today. */
+export interface AudienceReach {
+  count: number;
+  people: AudiencePerson[];
 }
 
 export const KIND_LABEL: Record<CalendarKind, string> = {
@@ -54,6 +99,7 @@ export const OFFICES: { value: Office; label: string }[] = [
   { value: "all", label: "Everyone" },
   { value: "AE", label: "UAE office" },
   { value: "IN", label: "India office" },
+  { value: "selected", label: "Selected teams and people" },
 ];
 
 /** The backend's HOLIDAY_LEAD_DAYS. */

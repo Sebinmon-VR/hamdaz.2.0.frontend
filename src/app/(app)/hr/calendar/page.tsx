@@ -6,7 +6,7 @@ import useSWR, { mutate as mutateKey } from "swr";
 import { CalendarHeart, ChevronLeft, ChevronRight, Megaphone, Trash2 } from "lucide-react";
 import { api, withQuery } from "@/lib/api";
 import { isoDay } from "@/lib/format";
-import { useAction } from "@/lib/hooks";
+import { useAction, useDebounced } from "@/lib/hooks";
 import { isHrViewer } from "@/lib/hr";
 import {
   KIND_LABEL,
@@ -16,15 +16,19 @@ import {
   rangeLabel,
   rangeShort,
   whenLabel,
+  type AudienceOptions,
+  type AudienceReach,
   type CalendarEntry,
   type CalendarEntryIn,
   type CalendarKind,
   type Office,
 } from "@/lib/hrCalendar";
+import type { PhonePerson } from "@/lib/phoneNotifications";
 import { useSession } from "@/lib/session";
 import { Badge, PageHead } from "@/components/ui/primitives";
 import { Toggle } from "@/components/ui/controls";
 import { PanelSkeleton } from "@/components/ui/feedback";
+import { AudiencePicker } from "@/components/hr/AudiencePicker";
 import { Drawer } from "@/components/payroll/Drawer";
 import {
   AreaBox,
@@ -222,9 +226,10 @@ export default function HrCalendarPage() {
                       <th className={TH}>When</th>
                       <th className={TH}>Name</th>
                       <th className={TH}>Type</th>
-                      <th className={TH}>Office</th>
+                      <th className={TH}>For</th>
                       <th className={TH}>On dashboards</th>
                       {hr && <th className={clsx(TH, "text-right!")}>Seen by</th>}
+                      {hr && <th className={clsx(TH, "text-right!")}>Mailed</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -257,7 +262,9 @@ export default function HrCalendarPage() {
                               {KIND_LABEL[e.kind]}
                             </Badge>
                           </td>
-                          <td className={clsx(TD, "text-ink-3")}>{e.office_label}</td>
+                          <td className={clsx(TD, "max-w-[14rem] truncate text-ink-3")} title={e.office_label}>
+                            {e.office_label}
+                          </td>
                           <td className={clsx(TD, "text-ink-3")}>
                             {e.showing ? (
                               <Badge tone="positive">Showing now</Badge>
@@ -266,13 +273,22 @@ export default function HrCalendarPage() {
                             ) : (
                               `From ${rangeLabel(e.show_from, e.show_from)}`
                             )}
-                            {e.popup && !past && (
-                              <span className="block text-[11px] text-ink-4">with pop-up</span>
+                            {(e.popup || e.push || e.push_before) && !past && (
+                              <span className="block text-[11px] text-ink-4">
+                                {[e.popup && "with pop-up", (e.push || e.push_before) && "on phones"]
+                                  .filter(Boolean)
+                                  .join(", ")}
+                              </span>
                             )}
                           </td>
                           {hr && (
                             <td className={clsx(TD, "tnum text-right text-ink-3")}>
                               {e.popup ? (e.seen_count ?? 0) : "—"}
+                            </td>
+                          )}
+                          {hr && (
+                            <td className={clsx(TD, "tnum text-right text-ink-3")}>
+                              {e.email ? (e.mailed_count ?? 0) : "—"}
                             </td>
                           )}
                         </tr>
@@ -451,6 +467,30 @@ function EntryDrawer({
   const [showFrom, setShowFrom] = useState(e?.show_from ?? "");
   const [showTouched, setShowTouched] = useState(Boolean(e));
   const [popup, setPopup] = useState(e?.popup ?? true);
+  const [teamIds, setTeamIds] = useState<string[]>(e?.team_ids ?? []);
+  const [userIds, setUserIds] = useState<string[]>(e?.user_ids ?? []);
+  const [email, setEmail] = useState(e?.email ?? false);
+  const [push, setPush] = useState(e?.push ?? false);
+  const [pushBefore, setPushBefore] = useState(e?.push_before ?? false);
+  const options = useSWR<AudienceOptions>("/hr/calendar/audience", { revalidateOnFocus: false });
+  const selected = office === "selected";
+  const nobodyPicked = selected && teamIds.length === 0 && userIds.length === 0;
+  // Who it reaches, asked of the server so the count is the one the mail uses.
+  const reachKey = useDebounced(
+    nobodyPicked ? null : JSON.stringify({ office, team_ids: teamIds, user_ids: userIds }),
+    250,
+  );
+  const reach = useSWR<AudienceReach>(
+    reachKey ? ["/hr/calendar/audience/reach", reachKey] : null,
+    ([path, body]: [string, string]) => api.post<AudienceReach>(path, JSON.parse(body)),
+    { revalidateOnFocus: false, keepPreviousData: true },
+  );
+
+  const phones = useSWR<PhonePerson[]>(
+    reachKey && (push || pushBefore) ? ["/phone-messages/reach", reachKey] : null,
+    ([path, body]: [string, string]) => api.post<PhonePerson[]>(path, JSON.parse(body)),
+    { revalidateOnFocus: false, keepPreviousData: true },
+  );
 
   const lastDay = end || start;
   const show = showTouched ? showFrom : start ? defaultShowFrom(kind, start, today) : "";
@@ -459,7 +499,11 @@ function EntryDrawer({
   const badOrder = Boolean(end && start && end < start);
   const neverShows = Boolean(show && lastDay && show > lastDay);
   const audience =
-    office === "all" ? "everyone's" : `the ${OFFICES.find((o) => o.value === office)?.label}'s`;
+    office === "all"
+      ? "everyone's"
+      : selected
+        ? "the chosen people's"
+        : `the ${OFFICES.find((o) => o.value === office)?.label}'s`;
 
   const save = useAction(() => {
     const body: CalendarEntryIn = {
@@ -471,6 +515,11 @@ function EntryDrawer({
       office,
       show_from: show || null,
       popup,
+      team_ids: selected ? teamIds : [],
+      user_ids: selected ? userIds : [],
+      email,
+      push,
+      push_before: pushBefore,
     };
     return e
       ? api.put<CalendarEntry>(`/hr/calendar/${e.id}`, body)
@@ -500,7 +549,7 @@ function EntryDrawer({
             type="button"
             variant="accent"
             loading={save.pending}
-            disabled={!title.trim() || !start || badOrder || neverShows}
+            disabled={!title.trim() || !start || badOrder || neverShows || nobodyPicked}
             onClick={async () => {
               if (await save.run()) onSaved();
             }}
@@ -548,6 +597,16 @@ function EntryDrawer({
             </SelectBox>
           </Labeled>
         </div>
+        {selected && (
+          <AudiencePicker
+            options={options.data}
+            error={options.error?.message}
+            teamIds={teamIds}
+            userIds={userIds}
+            onTeams={setTeamIds}
+            onPeople={setUserIds}
+          />
+        )}
         <Labeled label="Name" required>
           <TextBox
             required
@@ -607,6 +666,60 @@ function EntryDrawer({
             hint="Once for each person, the first time they open the dashboard while it is showing."
           />
         </div>
+        <div className="border-t border-line pt-3">
+          <Toggle
+            checked={email}
+            onChange={setEmail}
+            label="Also send it by email"
+            hint="One mail to each person it is for, from the show-from day (not before 9:00). Nobody is mailed twice."
+          />
+          {email && options.data && !options.data.mail_enabled && (
+            <Note tone="warn">
+              Email is switched off on this server, so nothing is sent yet. It goes out once it is
+              switched on (HR_CALENDAR_MAIL_ENABLED).
+            </Note>
+          )}
+          {email && options.data && options.data.mail_only_to.length > 0 && (
+            <Note>Trial: only {options.data.mail_only_to.join(", ")} is mailed for now.</Note>
+          )}
+          {e && e.email && (e.mailed_count ?? 0) > 0 && (
+            <p className="mt-2 text-[12px] text-ink-3">
+              Mailed to {e.mailed_count} {e.mailed_count === 1 ? "person" : "people"} so far.
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-3 border-t border-line pt-3">
+          <Toggle
+            checked={push}
+            onChange={setPush}
+            label="Also send it to phones"
+            hint="One notification in the Hamdaz app, on the show-from day at 9:00 UAE time. New dates send it again."
+          />
+          <Toggle
+            checked={pushBefore}
+            onChange={setPushBefore}
+            label="Remind them on phones the day before"
+            hint="At 16:00 UAE time, the day before the first day."
+          />
+          {(push || pushBefore) && !nobodyPicked && phones.data && (
+            <p className="text-[12px] text-ink-3">
+              <span className="tnum font-semibold text-ink">
+                {phones.data.filter((p) => p.phones.length > 0).length} of {phones.data.length}
+              </span>{" "}
+              have notifications switched on in the app.
+            </p>
+          )}
+          {phones.error && <Note tone="danger">{phones.error.message}</Note>}
+        </div>
+
+        <ReachLine
+          reach={nobodyPicked ? undefined : reach.data}
+          loading={!nobodyPicked && !reach.data && !reach.error}
+          error={reach.error?.message}
+          nobody={nobodyPicked}
+          email={email}
+        />
 
         {start && show && !badOrder && !neverShows && (
           <p className="text-[12px] text-ink-3">
@@ -627,5 +740,54 @@ function EntryDrawer({
         {remove.error && <Note tone="danger">{remove.error}</Note>}
       </div>
     </Drawer>
+  );
+}
+
+/* ── who it is for ───────────────────────────────────────────────────── */
+
+/** "Goes to 7 people", with the names a click away. */
+function ReachLine({
+  reach,
+  loading,
+  error,
+  nobody,
+  email,
+}: {
+  reach: AudienceReach | undefined;
+  loading: boolean;
+  error: string | undefined;
+  nobody: boolean;
+  email: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  if (nobody) return <Note tone="warn">Tick at least one team or add one person.</Note>;
+  if (error) return <Note tone="danger">{error}</Note>;
+  if (loading || !reach) return <p className="text-[12px] text-ink-4">Counting who it reaches…</p>;
+  return (
+    <div className="rounded-md border border-line">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-[12.5px] hover:bg-panel-2"
+      >
+        <span className="text-ink-2">
+          {email ? "Mailed to and shown to" : "Shown to"}{" "}
+          <span className="tnum font-semibold text-ink">
+            {reach.count} {reach.count === 1 ? "person" : "people"}
+          </span>
+        </span>
+        <span className="text-[11.5px] text-ink-4">{open ? "Hide names" : "Show names"}</span>
+      </button>
+      {open && (
+        <ul className="max-h-56 divide-y divide-line overflow-y-auto border-t border-line">
+          {reach.people.map((p) => (
+            <li key={p.id} className="flex items-baseline gap-2 px-2.5 py-1 text-[12.5px]">
+              <span className="truncate text-ink-2">{p.name}</span>
+              <span className="truncate text-[11.5px] text-ink-4">{p.email}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
